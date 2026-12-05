@@ -1,0 +1,6 @@
+{
+  "name": "Prioritize 2.0",
+  "description": "Personal-first adaptive task scheduling and explainable plan recovery PWA.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

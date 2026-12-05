@@ -1,0 +1,50 @@
+# ==============================================================================
+# Prioritize 2.0 — Google Cloud Run Job Template for Controlled Drizzle Migrations
+#
+# Uses a SEPARATE elevated database migration service account and Secret Manager
+# credentials (SQL_ADMIN_USER / SQL_ADMIN_PASSWORD) so the web runtime service
+# never holds schema-owner privileges and never runs DDL at container startup.
+# ==============================================================================
+
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: prioritize-db-migrate
+  labels:
+    cloud.googleapis.com/location: <GCP_REGION>
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/cloudsql-instances: <GCP_PROJECT_ID>:<GCP_REGION>:<CLOUDSQL_INSTANCE_ID>
+        run.googleapis.com/execution-environment: gen2
+    spec:
+      taskCount: 1
+      template:
+        spec:
+          serviceAccountName: <DB_MIGRATION_SA>@<GCP_PROJECT_ID>.iam.gserviceaccount.com
+          maxRetries: 0
+          timeoutSeconds: 300
+          containers:
+            - image: <GCP_REGION>-docker.pkg.dev/<GCP_PROJECT_ID>/<ARTIFACT_REGISTRY_REPO>/prioritize-migrator:<IMAGE_TAG>
+              resources:
+                limits:
+                  cpu: "1000m"
+                  memory: "512Mi"
+              env:
+                - name: NODE_ENV
+                  value: "production"
+                - name: SQL_HOST
+                  value: "/cloudsql/<GCP_PROJECT_ID>:<GCP_REGION>:<CLOUDSQL_INSTANCE_ID>"
+                - name: SQL_DB_NAME
+                  value: "<SQL_DB_NAME>"
+                - name: SQL_ADMIN_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: prioritize-sql-admin-user
+                      key: latest
+                - name: SQL_ADMIN_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: prioritize-sql-admin-password
+                      key: latest

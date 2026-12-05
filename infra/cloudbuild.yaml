@@ -1,0 +1,57 @@
+# ==============================================================================
+# Prioritize 2.0 — Google Cloud Build Pipeline Template
+# Replace all substitution variables at trigger/submit time; no hardcoded project IDs.
+# ==============================================================================
+
+substitutions:
+  _REGION: "<GCP_REGION>"
+  _AR_REPO: "<ARTIFACT_REGISTRY_REPO>"
+  _SERVICE_NAME: "prioritize-web"
+  _MIGRATOR_IMAGE_NAME: "prioritize-migrator"
+  _IMAGE_TAG: "manual"
+
+steps:
+  # 1. Build and tag production web runtime container (target: runner)
+  - name: "gcr.io/cloud-builders/docker"
+    id: "build-web-image"
+    args:
+      - "build"
+      - "--target=runner"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${_IMAGE_TAG}"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:latest"
+      - "."
+
+  # 2. Build and tag separate controlled migration job container (target: migrator)
+  - name: "gcr.io/cloud-builders/docker"
+    id: "build-migrator-image"
+    args:
+      - "build"
+      - "--target=migrator"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_MIGRATOR_IMAGE_NAME}:${_IMAGE_TAG}"
+      - "."
+
+  # 3. Push both images to Artifact Registry
+  - name: "gcr.io/cloud-builders/docker"
+    id: "push-web-image"
+    args:
+      - "push"
+      - "--all-tags"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}"
+    waitFor: ["build-web-image"]
+
+  - name: "gcr.io/cloud-builders/docker"
+    id: "push-migrator-image"
+    args:
+      - "push"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_MIGRATOR_IMAGE_NAME}:${_IMAGE_TAG}"
+    waitFor: ["build-migrator-image"]
+
+images:
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${_IMAGE_TAG}"
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_MIGRATOR_IMAGE_NAME}:${_IMAGE_TAG}"
+
+options:
+  logging: CLOUD_LOGGING_ONLY

@@ -1,0 +1,23 @@
+# Local secrets and environment files (NEVER copy into Docker image)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*service-account*.json
+
+# Dependencies and local dev caches (keep dist/ and dist-server/ so pre-built Cloud Run deploys work)
+node_modules
+dev-dist
+
+# Version control, tests, browser verification artifacts, and local docs
+.git
+.gitignore
+.aistudio
+.playwright-cli
+docs
+infra
+**/*.test.ts
+**/*.test.tsx
+*.log
+npm-debug.log*
