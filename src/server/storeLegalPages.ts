@@ -16,6 +16,7 @@ function renderDocument(
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Prioritize — Turn mental noise into one calm, visual timeline." />
     <title>${title} | Prioritize</title>${canonicalTag}
     <style>
       :root { color-scheme: light; }
@@ -116,6 +117,7 @@ function renderDocument(
           <a href="/privacy">Privacy Policy</a>
           <a href="/terms">Terms of Service</a>
           <a href="/delete-account">Account Deletion</a>
+          <a href="mailto:useprioritize@gmail.com">useprioritize@gmail.com</a>
         </nav>
       </article>
     </main>
@@ -143,18 +145,18 @@ export function registerStoreLegalPages(
         <p>When you create an account or use Prioritize, we store only the information you choose to save:</p>
         <ul>
           <li>Account identity: your display name and email address from Google Sign-In (Firebase Authentication).</li>
-          <li>Workspace records: tasks, goal folders, repeating daily routines, habits, focus check-ins, and personal Jarvis rules.</li>
+          <li>Workspace records: tasks, goal folders, repeating daily routines, habits, focus check-ins, and personal Charlie Blue planning preferences.</li>
           <li>Optional notification tokens: browser or device push subscription details if you explicitly turn on reminders.</li>
         </ul>
 
         <h2>2. How We Use Your Data</h2>
-        <p>Your information is used strictly to build your daily schedule, run your timers and reminders, sync across your devices, and personalize Jarvis suggestions. We never sell your personal data or serve third-party advertising.</p>
+        <p>Your information is used strictly to build your daily schedule, run your timers and reminders, sync across your devices, and personalize Charlie Blue suggestions. We never sell your personal data or serve third-party advertising.</p>
 
         <h2>3. Payments and Billing</h2>
         <p>Optional Prioritize Pro subscriptions are processed securely by Stripe. Prioritize never sees, handles, or stores your payment card number.</p>
 
-        <h2>4. Data Export and Account Deletion</h2>
-        <p>You can export a full JSON copy of your workspace or permanently delete your account and all cloud records anytime inside the app under the <strong>Dashboard</strong> tab, or follow the steps on our <a href="/delete-account">Account Deletion page</a>.</p>
+        <h2>4. Data Export, Deletion &amp; Contact</h2>
+        <p>You can export a full JSON copy of your workspace or permanently delete your account and all cloud records anytime inside the app under the <strong>Dashboard</strong> tab, or follow the steps on our <a href="/delete-account">Account Deletion page</a>. For privacy questions or support, email <a href="mailto:useprioritize@gmail.com">useprioritize@gmail.com</a>.</p>
         `,
         `${origin}/privacy`
       )
@@ -175,13 +177,13 @@ export function registerStoreLegalPages(
         <p>Prioritize is a personal task manager and daily execution planner. You keep full ownership of every task, list, routine, habit, and note you enter into your workspace.</p>
 
         <h2>2. Free and Pro Subscriptions</h2>
-        <p>Core daily task planning, calendar scheduling, and focus timers are free to use. Optional Prioritize Pro subscriptions unlock Jarvis AI planning, daily habits, repeating routines, and 30-day insights. Subscriptions renew automatically at the end of each billing cycle unless canceled beforehand through your Stripe Billing Portal in the <strong>Dashboard</strong> tab.</p>
+        <p>Core daily task planning, calendar scheduling, and focus timers are free to use. Prioritize Pro (unlocked for life for our Founding 50 Beta testers) includes Charlie Blue AI planning, Live Voice, daily habits, repeating routines, and 30-day insights. Paid subscriptions renew automatically at the end of each billing cycle unless canceled beforehand through your Stripe Billing Portal in the <strong>Dashboard</strong> tab.</p>
 
         <h2>3. Notifications and Reliability</h2>
         <p>Alarm pings and reminders rely on your device sound, battery, and browser notification permissions. Prioritize is designed for everyday productivity and must not be used as the sole alert system for medical, safety, or emergency obligations.</p>
 
-        <h2>4. Account Closure</h2>
-        <p>You may stop using Prioritize and permanently delete your account at any time from the <strong>Dashboard</strong> tab inside the app.</p>
+        <h2>4. Account Closure &amp; Support</h2>
+        <p>You may stop using Prioritize and permanently delete your account at any time from the <strong>Dashboard</strong> tab inside the app, or reach our team at <a href="mailto:useprioritize@gmail.com">useprioritize@gmail.com</a>.</p>
         `,
         `${origin}/terms`
       )
@@ -207,8 +209,8 @@ export function registerStoreLegalPages(
           <li>Confirm deletion to permanently erase your user profile, tasks, lists, routines, habits, focus logs, push tokens, and personal rules from our PostgreSQL database.</li>
         </ol>
 
-        <h2>Active Pro Subscriptions</h2>
-        <p>If you have an active Stripe Pro subscription, please tap <strong>Manage Subscription</strong> inside the Upgrade sheet first to cancel recurring billing before deleting your account.</p>
+        <h2>Active Pro Subscriptions &amp; Manual Help</h2>
+        <p>If you have an active Stripe Pro subscription, please tap <strong>Manage Subscription</strong> inside the Upgrade sheet first to cancel recurring billing before deleting your account. Need help deleting your data? Email <a href="mailto:useprioritize@gmail.com">useprioritize@gmail.com</a> from your registered email address.</p>
         `,
         `${origin}/delete-account`
       )

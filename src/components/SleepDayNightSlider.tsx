@@ -82,7 +82,7 @@ export const SleepDayNightSlider: React.FC<SleepDayNightSliderProps> = ({
   return (
     <div
       data-testid="sleep-day-night-slider"
-      className="rounded-[24px] bg-white border border-[#E7E3FA] p-4 space-y-3 shadow-2xs"
+      className="rounded-[24px] bg-white dark:bg-[#17192E] border border-[#E7E3FA] dark:border-[#2C2F54] p-4 space-y-3 shadow-2xs"
     >
       {/* Interactive 24-Hour Day & Night Circular Dial */}
       <div className="flex flex-col items-center">

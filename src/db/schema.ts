@@ -18,6 +18,8 @@ export const users = pgTable(
     uid: text('uid').primaryKey(),
     email: text('email').notNull(),
     displayName: text('display_name').notNull().default('Friend'),
+    bio: text('bio').notNull().default(''),
+    avatarUrl: text('avatar_url').notNull().default(''),
     careerTitle: text('career_title').notNull().default(''),
     hobbies: jsonb('hobbies').$type<string[]>().notNull().default([]),
     likes: jsonb('likes').$type<string[]>().notNull().default([]),

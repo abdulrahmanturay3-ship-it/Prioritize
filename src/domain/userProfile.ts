@@ -1,6 +1,8 @@
 import type { PeakFocus, UserPersona } from './types';
 
 export interface PersonalIdentityProfile {
+  bio: string;
+  avatarUrl: string;
   careerRole: string;
   hobbies: string[];
   likes: string[];
@@ -34,6 +36,15 @@ export const LIKES_CATALOG = [
 
 const STORAGE_KEY = 'prioritize_personal_identity_v1';
 
+export function isValidAvatarDataUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (value === '') return true;
+  return (
+    value.length <= 55_000 &&
+    /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)
+  );
+}
+
 export function createDefaultIdentityProfile(persona?: UserPersona): PersonalIdentityProfile {
   const defaultRole: Record<UserPersona, string> = {
     WORKER: 'Product Specialist',
@@ -44,6 +55,8 @@ export function createDefaultIdentityProfile(persona?: UserPersona): PersonalIde
     CUSTOM: 'Personal Planner',
   };
   return {
+    bio: '',
+    avatarUrl: '',
     careerRole: persona ? defaultRole[persona] : '',
     hobbies: [],
     likes: ['Quiet mornings'],
@@ -62,6 +75,8 @@ export function loadPersonalIdentityProfile(persona?: UserPersona): PersonalIden
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersonalIdentityProfile>;
     return {
+      bio: typeof parsed.bio === 'string' ? parsed.bio.slice(0, 280) : fallback.bio,
+      avatarUrl: isValidAvatarDataUrl(parsed.avatarUrl) ? parsed.avatarUrl : fallback.avatarUrl,
       careerRole: typeof parsed.careerRole === 'string' ? parsed.careerRole : fallback.careerRole,
       hobbies: Array.isArray(parsed.hobbies)
         ? parsed.hobbies.filter((x): x is string => typeof x === 'string').slice(0, 10)
@@ -92,6 +107,8 @@ export function savePersonalIdentityProfile(
   profile: PersonalIdentityProfile
 ): PersonalIdentityProfile {
   const clean: PersonalIdentityProfile = {
+    bio: (profile.bio ?? '').trim().slice(0, 280),
+    avatarUrl: isValidAvatarDataUrl(profile.avatarUrl) ? profile.avatarUrl : '',
     careerRole: profile.careerRole.trim().slice(0, 80),
     hobbies: Array.from(new Set(profile.hobbies.map((h) => h.trim()).filter(Boolean))).slice(0, 10),
     likes: Array.from(new Set(profile.likes.map((l) => l.trim()).filter(Boolean))).slice(0, 10),

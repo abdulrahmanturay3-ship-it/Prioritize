@@ -1,0 +1,19 @@
+# Prioritize — Production Launch Readiness Walkthrough
+
+## Packaging, UX & Architecture Polish Summary
+
+- **Global Brand & Social Sharing Identity**: Rebranded `package.json`, `metadata.json`, `index.html`, backend health/push strings, and PWA manifest (`dist/manifest.webmanifest`) to **Prioritize** (`standalone` display mode, `#5B4BE7` theme color, `#151628` background color) with an optimized `1200x630` OpenGraph card (`public/og-preview.jpg`, `60 KB`) and WebP marketing artwork (`promo-hero.webp` `28 KB`, `promo-focus.webp` `45 KB`).
+- **Website-to-App Conversion**: Updated the hero messaging to lead with calm clarity (*"Stop letting messy days steal your peace."*) and two clear CTAs (**Plan Tomorrow Now** and **Install on Phone**), paired with a device-aware `InstallPrioritizeModal` supporting Android/Chrome one-tap install prompts and an explicit 2-step iOS Safari Share -> Add to Home Screen guide. Added a 1-tap **Send Feedback** entry point directly in the app shell and removed premature paywall nagging.
+- **60-Second First Win Onboarding & Guilt-Free Recovery**: Streamlined onboarding into 2 fast steps (tap 1–3 starter or custom tasks -> see tomorrow's live visual timeline -> open timeline with zero account wall). Replaced harsh overdue wording with calm **Rebalance Day** recovery copy and aligned reminder/focus-ping copy honestly with Web Push and PWA capabilities.
+- **Repository Cleanup & Database Unification**: Removed legacy AI Studio media, build caches, duplicate JPGs, and all Firestore client code/rules/configs so 100% of application data persists exclusively on **PostgreSQL + Drizzle ORM** while Firebase is used solely for authentication. Reduced working repository size (excluding `node_modules`, `.git`, and `dist`) from `51 MB` to `5.1 MB` (~90% reduction).
+- **Modular Codebase**: Refactored `src/App.tsx` from 5,524 lines down to **123 lines** (delegating to `src/hooks/usePrioritizeApp.ts` and `src/features/**`) and `server.ts` from 2,097 lines down to **192 lines** (delegating to `server/middleware/**`, `server/routes/**`, and `server/spaStatic.ts`). Gated `LaunchReadinessSheet` strictly behind `import.meta.env.DEV` so it is completely excluded from production bundles.
+
+---
+
+# Security Summary
+
+1. **Verified User Authentication & Per-User Data Isolation**: Every private API route verifies the caller's Firebase ID token on the server before running any database operation. All workspace reads, task updates, focus sessions, routines, habits, feedback, and account exports/deletions are strictly scoped to the signed-in user's ID in PostgreSQL, preventing cross-user access.
+2. **Single Parameterized Database Layer**: All legacy Firestore code and security rule files have been removed. Every query and mutation flows exclusively through Drizzle ORM parameterized statements against PostgreSQL using least-privilege runtime credentials.
+3. **AI Cost & Abuse Protection**: Every AI surface (Charlie text planning, grounded search, and Gemini Live Voice sessions) enforces atomic PostgreSQL-backed per-user daily request caps, shared token budgets, and active-session concurrency limits. If the quota service or database is unavailable, requests fail closed rather than bypassing limits.
+4. **Secret Isolation & Hardened Production Surface**: No private keys (`GEMINI_API_KEY`, `DATABASE_URL`, `STRIPE_SECRET_KEY`, `SQL_PASSWORD`, or `VAPID_PRIVATE_KEY`) are referenced or bundled in client-side code. Internal launch diagnostics are excluded from production builds, and production HTTP responses include hardened security headers and rate limiting across auth, mutations, and AI endpoints.
+5. **Dependency Audit**: A read-only dependency audit reported zero critical or high-severity issues; the 5 moderate advisories reported belong strictly to development/build tooling (`esbuild`, `glob`, `minimatch`) and are not exposed at runtime in production.

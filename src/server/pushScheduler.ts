@@ -1,5 +1,4 @@
 import crypto from 'crypto';
-import type express from 'express';
 
 export interface WebPushLike {
   generateVAPIDKeys(): { publicKey: string; privateKey: string };
@@ -42,6 +41,15 @@ export class SchedulerConfigurationError extends Error {
  *   temporary in-memory keys when omitted or malformed locally.
  * Never logs or includes key material in error messages.
  */
+function normalizeVapidSubject(raw: string | undefined): string {
+  const trimmed = raw?.trim() || '';
+  if (!trimmed) return 'mailto:useprioritize@gmail.com';
+  if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmed)) {
+    return `mailto:${trimmed}`;
+  }
+  return trimmed;
+}
+
 export function initializeVapidConfig(
   env: NodeJS.ProcessEnv,
   webpushLib: WebPushLike
@@ -49,7 +57,7 @@ export function initializeVapidConfig(
   const isProduction = env.NODE_ENV === 'production';
   const publicKey = env.VAPID_PUBLIC_KEY?.trim() || '';
   const privateKey = env.VAPID_PRIVATE_KEY?.trim() || '';
-  const subject = env.VAPID_SUBJECT?.trim() || 'mailto:reminders@prioritize.day';
+  const subject = normalizeVapidSubject(env.VAPID_SUBJECT);
 
   const hasPublic = Boolean(publicKey);
   const hasPrivate = Boolean(privateKey);
@@ -109,7 +117,7 @@ export function initializeVapidConfig(
   const fallbackSubject =
     subject.startsWith('mailto:') || subject.startsWith('https://')
       ? subject
-      : 'mailto:reminders@prioritize.day';
+      : 'mailto:useprioritize@gmail.com';
   const generated = webpushLib.generateVAPIDKeys();
   webpushLib.setVapidDetails(fallbackSubject, generated.publicKey, generated.privateKey);
   console.warn(
@@ -127,6 +135,39 @@ export function initializeVapidConfig(
     subject: fallbackSubject,
     isEphemeralDevKey: true,
   };
+}
+
+/**
+ * Production-resilient wrapper around initializeVapidConfig for server boot.
+ * Never generates ephemeral keys in production; if optional VAPID_* env vars are
+ * partial or malformed in a deployment environment, logs a structured warning
+ * (without leaking secret values) and disables Web Push safely so push routes
+ * return 503 while the core Cloud Run web app starts and serves traffic.
+ */
+export function initializeVapidConfigSafe(
+  env: NodeJS.ProcessEnv,
+  webpushLib: WebPushLike
+): VapidRuntimeConfig {
+  try {
+    return initializeVapidConfig(env, webpushLib);
+  } catch (err) {
+    if (err instanceof VapidConfigurationError) {
+      console.warn(
+        JSON.stringify({
+          severity: 'WARNING',
+          event: 'vapid_invalid_disabled_in_production',
+          message: `${err.message} Disabling Web Push safely (push routes will return 503) so the core application can start.`,
+        })
+      );
+      return {
+        configured: false,
+        publicKey: null,
+        subject: 'mailto:useprioritize@gmail.com',
+        isEphemeralDevKey: false,
+      };
+    }
+    throw err;
+  }
 }
 
 /**

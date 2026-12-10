@@ -6,9 +6,11 @@ import {
   Clock,
   FolderKanban,
   Inbox,
+  Pencil,
   Plus,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   DeadlineKind,
@@ -32,6 +34,7 @@ interface PlanViewProps {
   embedded?: boolean;
   onPlanTaskToday: (taskId: string) => void;
   onCompleteTask: (taskId: string) => void;
+  onClearTaskFromTimeline?: (taskId: string, blockId?: string) => void;
   onDeleteTask: (taskId: string) => void;
   onCreateProject: (name: string, colorToken: Project['colorToken']) => Promise<void>;
   onDeleteProject: (projectId: string) => Promise<void>;
@@ -69,6 +72,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
   embedded = false,
   onPlanTaskToday,
   onCompleteTask,
+  onClearTaskFromTimeline,
   onDeleteTask,
   onCreateProject,
   onDeleteProject,
@@ -345,6 +349,28 @@ export const PlanView: React.FC<PlanViewProps> = ({
                         <span>Today</span>
                       </button>
                     )}
+                    {!isDone && blk && onClearTaskFromTimeline && (
+                      <button
+                        type="button"
+                        disabled={!isOnline}
+                        aria-label={`Clear ${t.title} from timeline`}
+                        title="Clear from timeline"
+                        onClick={() => onClearTaskFromTimeline(t.id, blk.id)}
+                        className="min-h-[32px] px-2.5 rounded-xl bg-[#F4F2FF] hover:bg-[#E7E2FF] text-[#4332C8] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Clear</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!isOnline}
+                      aria-label={`Edit ${t.title}`}
+                      onClick={() => onOpenTaskDetail(t.id, blk?.id)}
+                      className="w-8 h-8 rounded-full text-[#767894] hover:text-[#4332C8] hover:bg-[#ECE9FF] flex items-center justify-center transition cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       type="button"
                       disabled={!isOnline}
@@ -584,15 +610,30 @@ export const PlanView: React.FC<PlanViewProps> = ({
                           </div>
                         </button>
                       </div>
-                      <button
-                        type="button"
-                        disabled={!isOnline}
-                        aria-label={`Delete ${t.title}`}
-                        onClick={() => onDeleteTask(t.id)}
-                        className="w-8 h-8 rounded-full text-[#767894] hover:text-[#C63636] hover:bg-[#FDECEC] flex items-center justify-center transition cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {blk && onClearTaskFromTimeline && (
+                          <button
+                            type="button"
+                            disabled={!isOnline}
+                            aria-label={`Clear ${t.title} from timeline`}
+                            title="Clear from timeline back to Inbox"
+                            onClick={() => onClearTaskFromTimeline(t.id, blk.id)}
+                            className="min-h-[32px] px-2.5 rounded-xl bg-[#F4F2FF] hover:bg-[#E7E2FF] text-[#4332C8] text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                            <span>Clear</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={!isOnline}
+                          aria-label={`Delete ${t.title}`}
+                          onClick={() => onDeleteTask(t.id)}
+                          className="w-8 h-8 rounded-full text-[#767894] hover:text-[#C63636] hover:bg-[#FDECEC] flex items-center justify-center transition cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

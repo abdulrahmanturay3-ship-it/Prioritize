@@ -38,8 +38,8 @@ export const OnboardingBlueprintSchema = z
     persona: UserPersonaSchema,
     primaryGoal: PrimaryGoalSchema.default('CALM_CONTROL'),
     stressLevel: StressLevelSchema.default('BUSY'),
-    wakeMinutes: z.number().int().min(0).max(1435),
-    sleepMinutes: z.number().int().min(0).max(1435),
+    wakeMinutes: z.number().int().min(0).max(1439),
+    sleepMinutes: z.number().int().min(0).max(1439),
     morningRituals: z.array(MorningRitualSchema).max(5).default(['water']),
     peakFocus: PeakFocusSchema,
     bufferMinutes: z.number().int().min(0).max(45),
@@ -69,6 +69,7 @@ export const OnboardingBlueprintSchema = z
       .max(8)
       .default([]),
     dateKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    nowMs: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -149,6 +150,17 @@ export const CreateEventSchema = z
     endAt: z.string().datetime(),
     originIanaTz: z.string().min(1).max(100).default('UTC'),
     localWallStart: z.string().max(20).default(''),
+  })
+  .strict();
+
+export const UpdateEventSchema = z
+  .object({
+    title: z.string().trim().min(1).max(140).optional(),
+    category: EventCategorySchema.optional(),
+    startAt: z.string().datetime().optional(),
+    endAt: z.string().datetime().optional(),
+    originIanaTz: z.string().min(1).max(100).optional(),
+    localWallStart: z.string().max(20).optional(),
   })
   .strict();
 
@@ -284,6 +296,16 @@ export const ReplaceRoutinesSchema = z
 export const UpdateSettingsSchema = z
   .object({
     displayName: z.string().trim().min(1).max(80).optional(),
+    bio: z.string().trim().max(280).optional(),
+    avatarUrl: z
+      .string()
+      .max(55_000)
+      .refine(
+        (v) =>
+          v === '' || /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v),
+        'Profile picture must be a valid JPEG, PNG, or WebP image.'
+      )
+      .optional(),
     careerTitle: z.string().trim().max(80).optional(),
     hobbies: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
     likes: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
@@ -297,8 +319,8 @@ export const UpdateSettingsSchema = z
     persona: UserPersonaSchema.optional(),
     primaryGoal: PrimaryGoalSchema.optional(),
     stressLevel: StressLevelSchema.optional(),
-    wakeMinutes: z.number().int().min(0).max(1435).optional(),
-    sleepMinutes: z.number().int().min(0).max(1435).optional(),
+    wakeMinutes: z.number().int().min(0).max(1439).optional(),
+    sleepMinutes: z.number().int().min(0).max(1439).optional(),
     peakFocus: PeakFocusSchema.optional(),
     morningRituals: z.array(MorningRitualSchema).max(5).optional(),
     autopilotEnabled: z.boolean().optional(),
@@ -438,5 +460,17 @@ export const AiSearchSchema = z
     todayKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   })
   .strict();
+
+export const AiVoiceDayPlanSchema = z
+  .object({
+    spokenIdea: z
+      .string()
+      .trim()
+      .min(4, 'Share a rough idea of how you want your day to go.')
+      .max(1200),
+    todayKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  })
+  .strict();
+
 
 

@@ -1,0 +1,20 @@
+{
+  "appId": "app.prioritize.android",
+  "appName": "Prioritize",
+  "webDir": "../../dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#F7F6FF",
+    "allowMixedContent": false,
+    "captureInput": true
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "backgroundColor": "#5B4BE7",
+      "showSpinner": false
+    }
+  }
+}

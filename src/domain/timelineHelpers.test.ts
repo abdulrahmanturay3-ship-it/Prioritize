@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyMiddleAnchorsOrder,
+  computeNextQuarterHourHHMM,
   computeNowBeamInsertIndex,
   computeTaskVerticalProgress,
   deduplicateTimelineEntries,
@@ -132,4 +133,11 @@ test('computeNowBeamInsertIndex hides Now beam during active Lunch slot and show
   assert.equal(computeNowBeamInsertIndex(entries, h(19, 0), true), 3);
   // Not today -> always -1
   assert.equal(computeNowBeamInsertIndex(entries, h(14, 45), false), -1);
+});
+
+test('computeNextQuarterHourHHMM suggests upcoming 15-minute slot including late evening', () => {
+  assert.equal(computeNextQuarterHourHHMM(new Date(2026, 11, 6, 9, 4, 0)), '09:15');
+  assert.equal(computeNextQuarterHourHHMM(new Date(2026, 11, 6, 21, 47, 0)), '22:00');
+  assert.equal(computeNextQuarterHourHHMM(new Date(2026, 11, 6, 22, 0, 0)), '22:15');
+  assert.equal(computeNextQuarterHourHHMM(new Date(2026, 11, 6, 23, 52, 0)), '23:45');
 });

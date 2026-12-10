@@ -1,80 +1,130 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  buildMonthCalendarGrid,
-  getAgendaForDate,
-  makeDateKey,
-  parseDateKeyParts,
-  shiftDateKeyByDays,
-  shiftMonth,
-} from './calendarGrid';
-import { createSampleWorkspaceState } from './sampleData';
+import { getAgendaForDate } from './calendarGrid';
+import { canStartTimelineItem } from './timelineExecution';
 import { dateKeyToDayStartMs } from './scheduler';
+import type { FixedEvent, Project, RoutineSlot, ScheduleBlock, Task } from './types';
 
-test('shiftMonth and shiftDateKeyByDays roll smoothly across month and year boundaries', () => {
-  assert.deepEqual(shiftMonth(2026, 11, 1), { year: 2027, monthIndex: 0 });
-  assert.deepEqual(shiftMonth(2026, 0, -1), { year: 2025, monthIndex: 11 });
-  assert.deepEqual(parseDateKeyParts('2026-12-01'), { year: 2026, monthIndex: 11, day: 1 });
-  assert.equal(makeDateKey(2026, 11, 1), '2026-12-01');
-  assert.equal(shiftDateKeyByDays('2026-12-31', 1), '2027-01-01');
-  assert.equal(shiftDateKeyByDays('2026-01-01', -1), '2025-12-31');
-  assert.equal(shiftDateKeyByDays('2026-12-04', 7), '2026-12-11');
-  assert.equal(shiftDateKeyByDays('2026-12-04', -7), '2026-11-27');
-});
+const TODAY = '2026-12-08';
+const DAY_START = dateKeyToDayStartMs(TODAY);
+const atHour = (h: number, m = 0) => new Date(DAY_START + (h * 60 + m) * 60_000).toISOString();
 
-test('buildMonthCalendarGrid builds aligned 7-column cells and counts scheduled tasks accurately', () => {
-  const todayKey = '2026-12-01';
-  const anchorMs = dateKeyToDayStartMs(todayKey) + 590 * 60_000;
-  const workspace = createSampleWorkspaceState(anchorMs, 'UTC');
-
-  const grid = buildMonthCalendarGrid({
-    year: 2026,
-    monthIndex: 11,
-    todayKey,
-    tasks: workspace.tasks,
-    blocks: workspace.blocks,
-    routines: workspace.routines ?? [],
-    projects: workspace.projects,
-  });
-
-  assert.equal(grid.length % 7, 0);
-  assert.ok(grid.length === 35 || grid.length === 42);
-
-  const todayCell = grid.find((c) => c.dateKey === todayKey);
-  assert.ok(todayCell);
-  assert.equal(todayCell.isToday, true);
-  assert.equal(todayCell.isCurrentMonth, true);
-  assert.equal(todayCell.dayNumber, 1);
-  assert.ok(todayCell.taskCount >= 2);
-});
-
-test('getAgendaForDate includes repeating tasks and avoids duplicates with scheduled blocks', () => {
-  const todayKey = '2026-12-01';
-  const anchorMs = dateKeyToDayStartMs(todayKey) + 590 * 60_000;
-  const workspace = createSampleWorkspaceState(anchorMs, 'UTC');
+test('Calendar agenda enforces canonical item types, excludes Wake/Sleep anchors, and respects time-gating', () => {
+  const projects: Project[] = [
+    { id: 'p-inbox', name: 'Inbox', colorToken: 'lavender', isInbox: true, sortOrder: 0 },
+  ];
+  const tasks: Task[] = [
+    {
+      id: 't-future',
+      projectId: 'p-inbox',
+      title: 'Quarterly Roadmap',
+      notes: '',
+      status: 'SCHEDULED',
+      priority: 'HIGH',
+      estimateMinutes: 60,
+      remainingMinutes: 60,
+      splittable: false,
+      minChunkMinutes: 30,
+      deadlineKind: 'NONE',
+      dueAt: null,
+      dueLocalDate: TODAY,
+      subtasks: [],
+      version: 1,
+    },
+  ];
+  const blocks: ScheduleBlock[] = [
+    {
+      id: 'b-future',
+      taskId: 't-future',
+      startAt: atHour(18, 0),
+      endAt: atHour(19, 0),
+      originIanaTz: 'UTC',
+      localWallStart: '18:00',
+      status: 'SCHEDULED',
+      isLocked: false,
+      scheduleVersion: 1,
+    },
+  ];
+  const events: FixedEvent[] = [
+    {
+      id: 'e-board',
+      title: 'Board Sync',
+      category: 'MEETING',
+      startAt: atHour(15, 0),
+      endAt: atHour(16, 0),
+      originIanaTz: 'UTC',
+      localWallStart: '15:00',
+      isLocked: true,
+    },
+  ];
+  const routines: RoutineSlot[] = [
+    {
+      id: 'r-wake',
+      title: 'Wake Up',
+      kind: 'EVENT',
+      category: 'OTHER',
+      itemType: 'anchor',
+      startMinutes: 420,
+      durationMinutes: 15,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      alarmEnabled: false,
+      warnBeforeMinutes: 0,
+      isActive: true,
+      sortOrder: 0,
+    },
+    {
+      id: 'r-lunch',
+      title: 'Lunch',
+      kind: 'EVENT',
+      category: 'MEAL',
+      itemType: 'routine',
+      startMinutes: 780,
+      durationMinutes: 45,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      alarmEnabled: false,
+      warnBeforeMinutes: 0,
+      isActive: true,
+      sortOrder: 1,
+    },
+  ];
 
   const agenda = getAgendaForDate({
-    dateKey: todayKey,
-    tasks: workspace.tasks,
-    blocks: workspace.blocks,
-    routines: [
-      {
-        id: 'rep-1',
-        title: 'Evening Walk',
-        kind: 'TASK',
-        category: 'WORKOUT',
-        startMinutes: 1080,
-        durationMinutes: 30,
-        daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
-        isActive: true,
-        sortOrder: 0,
-      },
-    ],
-    projects: workspace.projects,
+    dateKey: TODAY,
+    tasks,
+    blocks,
+    events,
+    routines,
+    projects,
   });
 
-  assert.ok(agenda.some((i) => i.title === 'Evening Walk' && i.kind === 'REPEAT'));
-  assert.ok(agenda.some((i) => i.kind === 'BLOCK'));
+  // Wake Up anchor is excluded from Calendar clutter
+  assert.equal(agenda.some((item) => item.title === 'Wake Up'), false);
+
+  // Lunch is classified as lifestyle routine
+  const lunch = agenda.find((item) => item.title === 'Lunch');
+  assert.ok(lunch);
+  assert.equal(lunch.itemType, 'routine');
+
+  // Event exposes full eventRef for editing
+  const board = agenda.find((item) => item.title === 'Board Sync');
+  assert.ok(board);
+  assert.equal(board.eventRef?.id, 'e-board');
+
+  // Future focus task at 6:00 PM cannot be started at 2:00 PM
+  const roadmap = agenda.find((item) => item.title === 'Quarterly Roadmap');
+  assert.ok(roadmap && roadmap.startMs && roadmap.endMs);
+  assert.equal(roadmap.itemType, 'task');
+  const now2pm = DAY_START + 14 * 60 * 60_000;
+  assert.equal(
+    canStartTimelineItem(
+      {
+        startMs: roadmap.startMs,
+        endMs: roadmap.endMs,
+        isCompleted: roadmap.isCompleted,
+        isMissed: roadmap.isMissed,
+      },
+      now2pm
+    ),
+    false
+  );
 });

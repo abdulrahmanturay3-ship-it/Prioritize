@@ -5,13 +5,13 @@ import { WebSocketServer, WebSocket } from 'ws';
 import {
   GoogleGenAI,
   Modality,
+  ThinkingLevel,
   Type,
   type FunctionDeclaration,
   type LiveServerMessage,
 } from '@google/genai';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import {
-  requirePro,
   verifyProEntitlementForUid,
   type BillingRecordLookup,
 } from '../middleware/proAuth.ts';
@@ -23,7 +23,11 @@ import {
   getUserBillingRecord,
   getWorkspaceState,
 } from '../db/repository.ts';
-import { AiSearchSchema, CreateExecutionFeedbackSchema } from '../shared/schemas.ts';
+import {
+  AiSearchSchema,
+  AiVoiceDayPlanSchema,
+  CreateExecutionFeedbackSchema,
+} from '../shared/schemas.ts';
 import {
   extractSafeGroundingSources,
   extractSuggestedStepsFromText,
@@ -46,6 +50,11 @@ import {
   sendSafeServerError,
 } from './security.ts';
 import { logStructured } from './lifecycle.ts';
+import {
+  GEMINI_TEXT_MODEL_CHAIN,
+  classifyGeminiError,
+  withGeminiModelFallback,
+} from './geminiErrorHandler.ts';
 
 function hashUidForLog(uid: string): string {
   return uid ? crypto.createHash('sha256').update(uid).digest('hex').slice(0, 12) : 'anonymous';
@@ -57,11 +66,30 @@ type RateLimiterFactory = (
   scope?: string
 ) => (req: AuthRequest, res: express.Response, next: express.NextFunction) => unknown;
 
+export const LIVE_VOICE_MODEL = 'gemini-4-live';
+export const VOICE_DAY_PLANNER_MODEL = 'gemini-4-hydrogen';
+
 function createGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
+    httpOptions: {
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
+  });
+}
+
+/**
+ * Dedicated v1beta Gemini client required for the Live API (BidiGenerateContent)
+ * on @google/genai >= 3.0.0, which defaults to v1 and otherwise returns HTTP 404.
+ */
+function createLiveGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
     httpOptions: {
       headers: { 'User-Agent': 'aistudio-build' },
     },
@@ -109,11 +137,10 @@ export function registerAiRoutes(app: express.Express, rateLimit: RateLimiterFac
     }
   );
 
-  // Real-time Google Search grounded research & task breakdown (Pro-only + PostgreSQL quota protected)
+  // Real-time Google Search grounded research & task breakdown (Auth + PostgreSQL quota protected)
   app.post(
     '/api/ai/search',
     requireAuth,
-    requirePro,
     rateLimit(10, 60_000, 'ai-search-burst'),
     async (req: AuthRequest, res) => {
       const parsed = AiSearchSchema.safeParse(req.body);
@@ -184,16 +211,32 @@ export function registerAiRoutes(app: express.Express, rateLimit: RateLimiterFac
         usageDate = quota.usageDate;
         reservedTokens = quota.reservedTokens;
 
-        const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: promptText,
-          config: {
-            maxOutputTokens: quotaConfig.maxOutputTokens.search,
-            systemInstruction:
-              'You are a concise, up-to-date research and task planning assistant inside Prioritize. Use Google Search to gather current, accurate facts, deadlines, or steps. Reply in plain everyday English with a short summary paragraph followed by 3 to 5 numbered actionable steps the user can turn directly into tasks (include realistic durations like 30m or 45m). Never use em-dashes.',
-            tools: [{ googleSearch: {} }],
-          },
-        });
+        const { result: response } = await withGeminiModelFallback(
+          GEMINI_TEXT_MODEL_CHAIN,
+          (model) =>
+            ai.models.generateContent({
+              model,
+              contents: promptText,
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                systemInstruction:
+                  'You are Charlie Blue, a concise, up-to-date research and task planning assistant inside Prioritize. Use Google Search to gather current, accurate facts, deadlines, or steps. Reply in plain everyday English with a short summary paragraph followed by 3 to 5 numbered actionable steps the user can turn directly into tasks (include realistic durations like 30m or 45m). Never use em-dashes.',
+                tools: [{ googleSearch: {} }],
+              },
+            }),
+          {
+            retriesPerModel: 1,
+            baseDelayMs: 450,
+            onFallback: (fromModel, toModel, classified) => {
+              logStructured('WARNING', 'ai_search_model_fallback', {
+                fromModel,
+                toModel,
+                code: classified.code,
+                upstreamStatus: classified.upstreamStatus ?? null,
+              });
+            },
+          }
+        );
 
         const totalTokens = response.usageMetadata?.totalTokenCount;
         await reconcileAiTokenReservation(uid, 'search', reservationId, {
@@ -226,9 +269,323 @@ export function registerAiRoutes(app: express.Express, rateLimit: RateLimiterFac
             actualTokens: 0,
           }).catch(() => {});
         }
-        console.error('AI grounded search error:', (error as Error).message);
-        res.status(502).json({
-          error: 'Could not complete live web research right now. Please try again shortly.',
+        const classified = classifyGeminiError(error, 'Charlie Blue');
+        logStructured(classified.httpStatus >= 500 ? 'ERROR' : 'WARNING', 'ai_search_error', {
+          code: classified.code,
+          httpStatus: classified.httpStatus,
+          upstreamStatus: classified.upstreamStatus ?? null,
+        });
+        if (classified.retryAfterSeconds) {
+          res.setHeader('Retry-After', String(classified.retryAfterSeconds));
+        }
+        res.status(classified.httpStatus).json({
+          error: classified.userMessage,
+          code: classified.code,
+          ...(classified.retryAfterSeconds ? { retryAfterSeconds: classified.retryAfterSeconds } : {}),
+        });
+      }
+    }
+  );
+
+  // Voice-to-Full-Day Structured Architect: listens to a rough spoken/typed idea and builds morning-to-evening tasks & routines
+  app.post(
+    '/api/ai/voice-day-plan',
+    requireAuth,
+    rateLimit(10, 60_000, 'ai-voice-day-plan'),
+    async (req: AuthRequest, res) => {
+      const parsed = AiVoiceDayPlanSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: parsed.error.issues[0]?.message || 'Share a rough idea of how you want your day to go.',
+        });
+      }
+
+      const ai = createGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          error: 'Voice day planning is unavailable right now because GEMINI_API_KEY is not configured.',
+        });
+      }
+
+      const uid = req.user!.uid;
+      const quotaConfig = loadAiQuotaConfig();
+      const { spokenIdea, todayKey } = parsed.data;
+      let reservationId: string | undefined;
+      let usageDate = '';
+      let reservedTokens = 0;
+
+      try {
+        const email = req.user!.email || `${uid}@prioritize.day`;
+        const name = typeof req.user!.name === 'string' ? req.user!.name : undefined;
+        const workspace = await getWorkspaceState(uid, email, name);
+
+        const existingRoutines = (workspace.routines ?? [])
+          .filter((r) => r.isActive)
+          .slice(0, 12)
+          .map((r) => `${r.title} at ${formatMinutesTo12h(r.startMinutes)} (${r.durationMinutes}m)`);
+
+        const promptText = [
+          `Today: ${todayKey}`,
+          `User: ${workspace.user.displayName}`,
+          workspace.user.careerTitle ? `Role / Craft: ${workspace.user.careerTitle}` : '',
+          workspace.user.bio ? `Bio: ${workspace.user.bio}` : '',
+          workspace.user.hobbies?.length ? `Interests / Discipline: ${workspace.user.hobbies.join(', ')}` : '',
+          `Active hours: ${formatMinutesTo12h(workspace.user.workStartMinutes)} to ${formatMinutesTo12h(workspace.user.workEndMinutes)}`,
+          existingRoutines.length ? `Existing routines: ${existingRoutines.join('; ')}` : 'Existing routines: none yet',
+          `Spoken rough idea from user:\n"${spokenIdea}"`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        let quota;
+        try {
+          quota = await consumeAndReserveAiQuota(uid, 'jarvis', {
+            promptChars: promptText.length,
+            maxOutputTokens: quotaConfig.maxOutputTokens.jarvis,
+            config: quotaConfig,
+          });
+        } catch (quotaErr) {
+          console.error('AI quota check failed (fail-closed):', {
+            code: (quotaErr as { code?: string })?.code ?? 'unknown',
+          });
+          return res.status(503).json({
+            error: 'AI usage verification is temporarily unavailable. Please try again shortly.',
+            code: 'AI_QUOTA_UNAVAILABLE',
+          });
+        }
+
+        if (!quota.allowed) {
+          res.setHeader('Retry-After', String(quota.retryAfterSeconds));
+          return res.status(429).json({
+            error: 'Daily AI planning allowance reached. Your allowance resets at 00:00 UTC.',
+            code: 'AI_QUOTA_EXCEEDED',
+            retryAfterSeconds: quota.retryAfterSeconds,
+          });
+        }
+
+        reservationId = quota.reservationId;
+        usageDate = quota.usageDate;
+        reservedTokens = quota.reservedTokens;
+
+        const { result: response } = await withGeminiModelFallback(
+          [VOICE_DAY_PLANNER_MODEL, 'gemini-3.1-flash-lite'],
+          (model) =>
+            ai.models.generateContent({
+              model,
+              contents: promptText,
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    summary: {
+                      type: Type.STRING,
+                      description: 'Warm, concise 1-2 sentence overview of the structured day plan.',
+                    },
+                    items: {
+                      type: Type.ARRAY,
+                      description: 'Chronological morning-to-evening structured tasks and routines (4 to 8 realistic items with buffers, no overlaps).',
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          title: { type: Type.STRING },
+                          startTime: {
+                            type: Type.STRING,
+                            description: '24-hour HH:MM format, e.g. 07:00, 10:30, 18:00.',
+                          },
+                          durationMinutes: { type: Type.INTEGER },
+                          priority: { type: Type.STRING, description: 'LOW, MEDIUM, or HIGH' },
+                          category: {
+                            type: Type.STRING,
+                            description: 'WORKOUT, DEEP_WORK, BUSINESS, CREATIVE, MEAL, WIND_DOWN, MEETING, or OTHER',
+                          },
+                          repeating: {
+                            type: Type.BOOLEAN,
+                            description: 'True for daily discipline essentials/habits (wake up, workout, meals, daily craft practice, wind down); false for one-off tasks today.',
+                          },
+                        },
+                        required: ['title', 'startTime', 'durationMinutes', 'priority', 'category', 'repeating'],
+                      },
+                    },
+                  },
+                  required: ['summary', 'items'],
+                },
+                systemInstruction:
+                  'You are Charlie Blue inside Prioritize, a calm personal execution and rhythm architect. Turn the user spoken rough day idea into a structured, non-overlapping morning-to-evening schedule tailored to their profession, studies, craft, or personal goals alongside wake-up, meals, movement, deep focus, and evening wind-down. Keep 4 to 8 realistic items with breathing room between blocks. Use clean 24-hour HH:MM start times.',
+              },
+            }),
+          {
+            retriesPerModel: 1,
+            baseDelayMs: 450,
+            onFallback: (fromModel, toModel, classified) => {
+              logStructured('WARNING', 'ai_voice_day_plan_model_fallback', {
+                fromModel,
+                toModel,
+                code: classified.code,
+                upstreamStatus: classified.upstreamStatus ?? null,
+              });
+            },
+          }
+        );
+
+        const totalTokens = response.usageMetadata?.totalTokenCount;
+        await reconcileAiTokenReservation(uid, 'jarvis', reservationId, {
+          usageDate,
+          status: 'completed',
+          actualTokens: typeof totalTokens === 'number' && totalTokens > 0 ? totalTokens : null,
+          conservativeFallbackTokens: reservedTokens,
+        }).catch(() => {});
+        reservationId = undefined;
+
+        const rawJson = (response.text ?? '').trim();
+        let parsedPlan: {
+          summary?: string;
+          items?: Array<{
+            title?: string;
+            startTime?: string;
+            durationMinutes?: number;
+            priority?: string;
+            category?: string;
+            repeating?: boolean;
+          }>;
+        } = {};
+        try {
+          parsedPlan = JSON.parse(rawJson);
+        } catch {
+          parsedPlan = {};
+        }
+
+        const rawItems = Array.isArray(parsedPlan.items) ? parsedPlan.items.slice(0, 8) : [];
+        const validPriorities = new Set<Priority>(['LOW', 'MEDIUM', 'HIGH']);
+        const validCats = new Set<RoutineCategory>([
+          'WORKOUT',
+          'DEEP_WORK',
+          'BUSINESS',
+          'CREATIVE',
+          'MEAL',
+          'WIND_DOWN',
+          'MEETING',
+          'OTHER',
+        ]);
+
+        const scheduledItems: Array<{
+          title: string;
+          startTimeLabel: string;
+          durationMinutes: number;
+          kind: 'routine' | 'task';
+          category: RoutineCategory;
+        }> = [];
+
+        for (const item of rawItems) {
+          const title = typeof item.title === 'string' && item.title.trim()
+            ? item.title.trim().slice(0, 120)
+            : '';
+          if (!title) continue;
+
+          const normalizedHHMM =
+            typeof item.startTime === 'string' && /^\d{1,2}:\d{2}$/.test(item.startTime.trim())
+              ? item.startTime
+                  .trim()
+                  .split(':')
+                  .map((p) => p.padStart(2, '0'))
+                  .join(':')
+              : '09:00';
+          const durationMinutes = Math.min(
+            240,
+            Math.max(15, Math.round(Number(item.durationMinutes) || 45))
+          );
+          const priority: Priority = validPriorities.has(item.priority as Priority)
+            ? (item.priority as Priority)
+            : 'MEDIUM';
+          const category: RoutineCategory = validCats.has(item.category as RoutineCategory)
+            ? (item.category as RoutineCategory)
+            : 'DEEP_WORK';
+
+          if (item.repeating) {
+            const startMinutes = parseHHMMToMinutes(normalizedHHMM);
+            const createdRoutine = await createRoutineInDb(uid, {
+              title,
+              kind:
+                category === 'MEAL' || category === 'WORKOUT' || category === 'WIND_DOWN'
+                  ? 'EVENT'
+                  : 'TASK',
+              category,
+              startMinutes,
+              durationMinutes,
+              daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+              alarmEnabled: true,
+              warnBeforeMinutes: 5,
+              isActive: true,
+              sortOrder: scheduledItems.length,
+            });
+            scheduledItems.push({
+              title: createdRoutine.title,
+              startTimeLabel: formatMinutesTo12h(createdRoutine.startMinutes),
+              durationMinutes: createdRoutine.durationMinutes,
+              kind: 'routine',
+              category,
+            });
+          } else {
+            const createdTask = await createTaskInDb(uid, {
+              title,
+              notes: 'Planned via Prioritize Voice Day Architect',
+              priority,
+              estimateMinutes: durationMinutes,
+              splittable: false,
+              minChunkMinutes: 30,
+              deadlineKind: 'LOCAL_DATE_EOD',
+              dueLocalDate: todayKey,
+              scheduleNow: true,
+              dateKey: todayKey,
+              scheduledDateKey: todayKey,
+              preferredStartTime: normalizedHHMM,
+            });
+            if (!('error' in createdTask)) {
+              scheduledItems.push({
+                title,
+                startTimeLabel:
+                  createdTask.data.scheduledStartLabel ||
+                  formatMinutesTo12h(parseHHMMToMinutes(normalizedHHMM)),
+                durationMinutes,
+                kind: 'task',
+                category,
+              });
+            }
+          }
+        }
+
+        const summary =
+          typeof parsedPlan.summary === 'string' && parsedPlan.summary.trim()
+            ? parsedPlan.summary.trim()
+            : `Structured ${scheduledItems.length} blocks across your day from morning to evening.`;
+
+        res.json({
+          summary,
+          createdCount: scheduledItems.length,
+          items: scheduledItems,
+        });
+      } catch (error) {
+        if (reservationId && usageDate) {
+          await reconcileAiTokenReservation(uid, 'jarvis', reservationId, {
+            usageDate,
+            status: 'failed',
+            actualTokens: 0,
+          }).catch(() => {});
+        }
+        const classified = classifyGeminiError(error, 'Charlie Blue');
+        logStructured(classified.httpStatus >= 500 ? 'ERROR' : 'WARNING', 'ai_voice_day_plan_error', {
+          code: classified.code,
+          httpStatus: classified.httpStatus,
+          upstreamStatus: classified.upstreamStatus ?? null,
+        });
+        if (classified.retryAfterSeconds) {
+          res.setHeader('Retry-After', String(classified.retryAfterSeconds));
+        }
+        res.status(classified.httpStatus).json({
+          error: classified.userMessage,
+          code: classified.code,
+          ...(classified.retryAfterSeconds ? { retryAfterSeconds: classified.retryAfterSeconds } : {}),
         });
       }
     }
@@ -299,6 +656,39 @@ const liveVoiceTools: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'plan_full_day',
+    description:
+      'Build and book a complete morning-to-evening schedule of tasks and daily routines in one step when the user gives a rough idea of their day, work, studies, personal practice, workouts, or meals.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        items: {
+          type: Type.ARRAY,
+          description: 'Ordered morning-to-evening list of 3 to 8 scheduled items.',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING, description: 'Clear task or routine title.' },
+              startTime: { type: Type.STRING, description: '24-hour HH:MM start time, e.g. "07:00", "14:00".' },
+              durationMinutes: { type: Type.INTEGER, description: 'Duration in minutes (15 to 240).' },
+              priority: { type: Type.STRING, description: 'LOW, MEDIUM, or HIGH.' },
+              category: {
+                type: Type.STRING,
+                description: 'WORKOUT, DEEP_WORK, BUSINESS, CREATIVE, MEAL, WIND_DOWN, MEETING, or OTHER.',
+              },
+              repeating: {
+                type: Type.BOOLEAN,
+                description: 'True for recurring daily discipline habits/routines; false for a one-time task today.',
+              },
+            },
+            required: ['title', 'startTime'],
+          },
+        },
+      },
+      required: ['items'],
+    },
+  },
+  {
     name: 'list_today_tasks',
     description: 'Read the user current open tasks and daily essentials so you can give an accurate spoken update and avoid conflicts.',
     parameters: {
@@ -333,6 +723,7 @@ export interface LiveVoiceServerDeps {
   quotaStore?: AiQuotaStore;
   quotaConfig?: AiQuotaConfig;
   createGemini?: () => GoogleGenAI | null;
+  requirePro?: boolean;
 }
 
 export function attachLiveVoiceServer(httpServer: HttpServer, deps: LiveVoiceServerDeps = {}) {
@@ -340,7 +731,8 @@ export function attachLiveVoiceServer(httpServer: HttpServer, deps: LiveVoiceSer
   const verifyToken =
     deps.verifyIdToken ?? ((token: string) => adminAuth.verifyIdToken(token));
   const lookupBilling = deps.lookupBillingRecord ?? getUserBillingRecord;
-  const geminiFactory = deps.createGemini ?? createGeminiClient;
+  const enforcePro = deps.requirePro ?? Boolean(deps.lookupBillingRecord);
+  const geminiFactory = deps.createGemini ?? createLiveGeminiClient;
 
   const wss = new WebSocketServer({
     server: httpServer,
@@ -480,17 +872,19 @@ export function attachLiveVoiceServer(httpServer: HttpServer, deps: LiveVoiceSer
           }
           clearTimeout(authTimeout);
 
-          // Server-side authoritative Pro entitlement verification
-          const entitlement = await verifyProEntitlementForUid(authedUid, lookupBilling);
-          if (!entitlement.allowed) {
-            safeSend({
-              type: 'error',
-              code: 'PRO_REQUIRED',
-              message: 'Prioritize Pro subscription is required for Live Voice.',
-            });
-            clientWs.close(4403, 'Pro subscription required');
-            cleanup();
-            return;
+          if (enforcePro) {
+            // Optional server-side Pro entitlement verification when paid gating is enabled
+            const entitlement = await verifyProEntitlementForUid(authedUid, lookupBilling);
+            if (!entitlement.allowed) {
+              safeSend({
+                type: 'error',
+                code: 'PRO_REQUIRED',
+                message: 'Prioritize Pro subscription is required for Live Voice.',
+              });
+              clientWs.close(4403, 'Pro subscription required');
+              cleanup();
+              return;
+            }
           }
 
           // PostgreSQL-backed concurrent WebSocket session limit
@@ -589,9 +983,11 @@ export function attachLiveVoiceServer(httpServer: HttpServer, deps: LiveVoiceSer
             .map((r) => `${r.title} at ${formatMinutesTo12h(r.startMinutes)} (${r.durationMinutes}m)`);
 
           const systemInstruction = [
-            `You are Prioritize Live, a calm, proactive real-time voice planning partner for ${workspace.user.displayName}.`,
+            `You are Prioritize Live, a calm, proactive voice day architect and discipline coach for ${workspace.user.displayName}.`,
             `Today is ${activeTodayKey}. Active hours: ${formatMinutesTo12h(workspace.user.workStartMinutes)} to ${formatMinutesTo12h(workspace.user.workEndMinutes)}.`,
-            workspace.user.careerTitle ? `Role: ${workspace.user.careerTitle}.` : '',
+            workspace.user.careerTitle ? `Role / Craft: ${workspace.user.careerTitle}.` : '',
+            workspace.user.bio ? `Bio: ${workspace.user.bio}.` : '',
+            workspace.user.hobbies?.length ? `Interests & Discipline: ${workspace.user.hobbies.join(', ')}.` : '',
             activeRoutineSummary.length
               ? `Protected daily essentials & routines (never double-book over these unless asked): ${activeRoutineSummary.join('; ')}.`
               : '',
@@ -599,14 +995,15 @@ export function attachLiveVoiceServer(httpServer: HttpServer, deps: LiveVoiceSer
               ? `Current open tasks: ${openTasks.join('; ')}.`
               : 'Current open tasks: none yet.',
             'Keep spoken answers concise, warm, and natural (1 to 3 sentences).',
-            'When the user asks to add, book, or schedule a task, IMMEDIATELY call add_task (pass startTime in 24h HH:MM if they gave a time) and speak back the exact confirmed time from the tool result.',
-            'When the user tells you their recurring daily rhythm (e.g. breakfast at 10:30 AM, workout at 8 AM, lunch at 3 PM), IMMEDIATELY call add_routine so it repeats automatically.',
+            'When the user shares a rough idea of their day, goals, work, studies, or personal habits (morning to evening, workouts, meals, deep focus, or personal craft), think through a balanced structure and IMMEDIATELY call plan_full_day to schedule their whole day onto their timeline.',
+            'When the user asks to add a single task, IMMEDIATELY call add_task (pass startTime in 24h HH:MM if they gave a time) and speak back the exact confirmed time.',
+            'When the user tells you a single recurring daily essential (e.g. breakfast at 10:30 AM, workout at 8 AM), IMMEDIATELY call add_routine.',
           ]
             .filter(Boolean)
             .join(' ');
 
           liveSession = await ai.live.connect({
-            model: 'gemini-3.8-live',
+            model: LIVE_VOICE_MODEL,
             config: {
               responseModalities: [Modality.AUDIO],
               speechConfig: {
@@ -851,6 +1248,106 @@ export function attachLiveVoiceServer(httpServer: HttpServer, deps: LiveVoiceSer
                           },
                         });
                       }
+                    } else if (fc.name === 'plan_full_day') {
+                      const rawItems = Array.isArray(args.items) ? args.items.slice(0, 8) : [];
+                      const validPriorities = new Set<Priority>(['LOW', 'MEDIUM', 'HIGH']);
+                      const validCats = new Set<RoutineCategory>([
+                        'WORKOUT',
+                        'DEEP_WORK',
+                        'BUSINESS',
+                        'CREATIVE',
+                        'MEAL',
+                        'WIND_DOWN',
+                        'MEETING',
+                        'OTHER',
+                      ]);
+                      const createdTitles: string[] = [];
+
+                      for (let i = 0; i < rawItems.length; i += 1) {
+                        const item = (rawItems[i] ?? {}) as Record<string, unknown>;
+                        const title =
+                          typeof item.title === 'string' && item.title.trim()
+                            ? item.title.trim().slice(0, 120)
+                            : '';
+                        if (!title) continue;
+                        const normalizedHHMM =
+                          typeof item.startTime === 'string' && /^\d{1,2}:\d{2}$/.test(item.startTime.trim())
+                            ? item.startTime
+                                .trim()
+                                .split(':')
+                                .map((p) => p.padStart(2, '0'))
+                                .join(':')
+                            : '09:00';
+                        const durationMinutes = Math.min(
+                          240,
+                          Math.max(15, Math.round(Number(item.durationMinutes) || 45))
+                        );
+                        const priority: Priority = validPriorities.has(item.priority as Priority)
+                          ? (item.priority as Priority)
+                          : 'MEDIUM';
+                        const category: RoutineCategory = validCats.has(item.category as RoutineCategory)
+                          ? (item.category as RoutineCategory)
+                          : 'DEEP_WORK';
+
+                        try {
+                          if (item.repeating === true) {
+                            const created = await createRoutineInDb(authedUid, {
+                              title,
+                              kind:
+                                category === 'MEAL' || category === 'WORKOUT' || category === 'WIND_DOWN'
+                                  ? 'EVENT'
+                                  : 'TASK',
+                              category,
+                              startMinutes: parseHHMMToMinutes(normalizedHHMM),
+                              durationMinutes,
+                              daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+                              alarmEnabled: true,
+                              warnBeforeMinutes: 5,
+                              isActive: true,
+                              sortOrder: i,
+                            });
+                            createdTitles.push(`${created.title} (${formatMinutesTo12h(created.startMinutes)})`);
+                          } else {
+                            const created = await createTaskInDb(authedUid, {
+                              title,
+                              notes: 'Planned via Prioritize Live Voice',
+                              priority,
+                              estimateMinutes: durationMinutes,
+                              splittable: false,
+                              minChunkMinutes: 30,
+                              deadlineKind: 'LOCAL_DATE_EOD',
+                              dueLocalDate: activeTodayKey,
+                              scheduleNow: true,
+                              dateKey: activeTodayKey,
+                              scheduledDateKey: activeTodayKey,
+                              preferredStartTime: normalizedHHMM,
+                            });
+                            if (!('error' in created)) {
+                              createdTitles.push(
+                                `${title}${created.data.scheduledStartLabel ? ` (${created.data.scheduledStartLabel})` : ''}`
+                              );
+                            }
+                          }
+                        } catch {
+                          // Continue scheduling remaining day items
+                        }
+                      }
+
+                      if (createdTitles.length > 0) {
+                        safeSend({
+                          type: 'workspace_updated',
+                          summary: `Planned ${createdTitles.length} blocks across your day`,
+                        });
+                      }
+                      responses.push({
+                        id: fc.id,
+                        name: fc.name,
+                        response: {
+                          ok: createdTitles.length > 0,
+                          scheduledCount: createdTitles.length,
+                          items: createdTitles,
+                        },
+                      });
                     } else if (fc.name === 'list_today_tasks') {
                       try {
                         const fresh = await getWorkspaceState(authedUid, authedEmail, authedName);
@@ -896,15 +1393,18 @@ export function attachLiveVoiceServer(httpServer: HttpServer, deps: LiveVoiceSer
                 }
               },
               onerror: (err: unknown) => {
-                const errMsg =
-                  err && typeof err === 'object' && 'message' in err
-                    ? String((err as { message?: unknown }).message)
-                    : 'Live voice connection error.';
+                const classified = classifyGeminiError(err, 'Charlie Blue Live');
                 logStructured('ERROR', 'live_voice_upstream_error', {
                   sessionId,
                   uidHash: hashUidForLog(authedUid),
+                  code: classified.code,
+                  upstreamStatus: classified.upstreamStatus ?? null,
                 });
-                safeSend({ type: 'error', message: errMsg });
+                safeSend({
+                  type: 'error',
+                  code: classified.code,
+                  message: classified.userMessage,
+                });
               },
               onclose: () => {
                 if (!closed) {
@@ -917,15 +1417,20 @@ export function attachLiveVoiceServer(httpServer: HttpServer, deps: LiveVoiceSer
           });
         } catch (err) {
           clearTimeout(authTimeout);
+          const classified = isAuthenticated
+            ? classifyGeminiError(err, 'Charlie Blue Live')
+            : null;
           logStructured('WARNING', 'live_voice_auth_failed', {
             sessionId,
             uidHash: hashUidForLog(authedUid),
-            code: (err as { code?: string })?.code ?? 'auth_or_connect_error',
+            code: classified?.code ?? (err as { code?: string })?.code ?? 'auth_or_connect_error',
           });
           safeSend({
             type: 'error',
-            code: 'AUTH_FAILED',
-            message: 'Could not start live voice session. Please verify you are signed in and try again.',
+            code: classified?.code ?? 'AUTH_FAILED',
+            message:
+              classified?.userMessage ??
+              'Could not start live voice session. Please verify you are signed in and try again.',
           });
           clientWs.close(4001, 'Auth or connect failed');
           cleanup();

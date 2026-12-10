@@ -1,9 +1,11 @@
 import type {
   RoutineCategory,
   RoutineSlot,
+  TimelineItemType,
   UserPersona,
 } from './types';
-import { dateKeyToDayStartMs, formatTimeShort } from './scheduler';
+import { dateKeyToDayStartMs, formatTimeShort, zonedDateKeyToDayStartMs } from './scheduler';
+import { classifyTimelineItemType } from './timelineCategories';
 
 const MS_PER_MIN = 60_000;
 
@@ -43,7 +45,7 @@ export const ROUTINE_CATEGORY_META: Record<RoutineCategory, RoutineCategoryMeta>
   },
   CREATIVE: {
     id: 'CREATIVE',
-    label: 'Music & Art',
+    label: 'Creative & Craft',
     color: '#E05297',
     softBg: '#FCEAF3',
     textColor: '#A62B68',
@@ -97,22 +99,24 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
   {
     id: 'CREATOR_BUILDER',
     name: 'Builder & Creator Day',
-    tagline: 'Workout, app building, lunch, business, music & supper on autopilot.',
+    tagline: 'Workout, deep focus, meals, growth work, craft practice & evening wind-down.',
     slots: [
       {
         title: 'Morning Workout',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'WORKOUT',
         startMinutes: 480, // 8:00 AM
         durationMinutes: 30,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
       {
         title: 'Build My App',
         kind: 'TASK',
+        itemType: 'task',
         category: 'DEEP_WORK',
         startMinutes: 520, // 8:40 AM
         durationMinutes: 180, // 3h
@@ -124,17 +128,19 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
       {
         title: 'Lunch & Recharge',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'MEAL',
         startMinutes: 720, // 12:00 PM
         durationMinutes: 45,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
       {
         title: 'Business & Hustle',
         kind: 'TASK',
+        itemType: 'task',
         category: 'BUSINESS',
         startMinutes: 780, // 1:00 PM
         durationMinutes: 120, // 2h
@@ -146,6 +152,7 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
       {
         title: 'App Building Sprint',
         kind: 'TASK',
+        itemType: 'task',
         category: 'DEEP_WORK',
         startMinutes: 930, // 3:30 PM
         durationMinutes: 90,
@@ -155,8 +162,9 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
         isActive: true,
       },
       {
-        title: 'Music Production & Writing',
+        title: 'Creative Practice & Craft',
         kind: 'TASK',
+        itemType: 'task',
         category: 'CREATIVE',
         startMinutes: 1050, // 5:30 PM
         durationMinutes: 90,
@@ -168,23 +176,25 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
       {
         title: 'Supper & Eat Food',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'MEAL',
         startMinutes: 1170, // 7:30 PM
         durationMinutes: 45,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
       {
-        title: 'Evening Wind Down',
+        title: 'Evening Entertainment',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'WIND_DOWN',
         startMinutes: 1260, // 9:00 PM
         durationMinutes: 45,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
     ],
@@ -197,17 +207,19 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
       {
         title: 'Morning Stretch & Walk',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'WORKOUT',
         startMinutes: 450, // 7:30 AM
         durationMinutes: 30,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
       {
         title: 'Top Focus Session',
         kind: 'TASK',
+        itemType: 'task',
         category: 'DEEP_WORK',
         startMinutes: 540, // 9:00 AM
         durationMinutes: 120,
@@ -219,17 +231,19 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
       {
         title: 'Lunch Break',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'MEAL',
         startMinutes: 750, // 12:30 PM
         durationMinutes: 45,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
       {
         title: 'Messages & Team Sync',
         kind: 'TASK',
+        itemType: 'task',
         category: 'BUSINESS',
         startMinutes: 840, // 2:00 PM
         durationMinutes: 90,
@@ -241,23 +255,25 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
       {
         title: 'Dinner & Unwind',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'MEAL',
         startMinutes: 1110, // 6:30 PM
         durationMinutes: 60,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
       {
-        title: 'Evening Wind Down',
+        title: 'Evening Entertainment',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'WIND_DOWN',
         startMinutes: 1260, // 9:00 PM
         durationMinutes: 45,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
     ],
@@ -270,17 +286,19 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
       {
         title: 'Morning Workout',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'WORKOUT',
         startMinutes: 480, // 8:00 AM
         durationMinutes: 30,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
       {
         title: 'Main Study Sprint',
         kind: 'TASK',
+        itemType: 'task',
         category: 'DEEP_WORK',
         startMinutes: 570, // 9:30 AM
         durationMinutes: 120,
@@ -292,17 +310,19 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
       {
         title: 'Lunch Break',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'MEAL',
         startMinutes: 750, // 12:30 PM
         durationMinutes: 45,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
       {
         title: 'Homework & Practice',
         kind: 'TASK',
+        itemType: 'task',
         category: 'DEEP_WORK',
         startMinutes: 870, // 2:30 PM
         durationMinutes: 90,
@@ -312,8 +332,9 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
         isActive: true,
       },
       {
-        title: 'Creative Hobby or Music',
+        title: 'Personal Craft or Hobby',
         kind: 'TASK',
+        itemType: 'task',
         category: 'CREATIVE',
         startMinutes: 1050, // 5:30 PM
         durationMinutes: 60,
@@ -325,12 +346,13 @@ export const LIFE_TIMETABLE_PRESETS: LifeTimetablePreset[] = [
       {
         title: 'Supper',
         kind: 'EVENT',
+        itemType: 'routine',
         category: 'MEAL',
         startMinutes: 1140, // 7:00 PM
         durationMinutes: 45,
         daysOfWeek: EVERY_DAY,
-        alarmEnabled: true,
-        warnBeforeMinutes: 5,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
         isActive: true,
       },
     ],
@@ -357,7 +379,16 @@ export function buildStarterRoutinesForPersona(persona?: UserPersona): RoutineSl
   return buildPresetRoutineSlots('BALANCED_PRO');
 }
 
-const SHORT_DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const SHORT_DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+export const FULL_DAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
 
 export function formatRepeatDaysLabel(daysOfWeek: number[]): string {
   const unique = Array.from(new Set(daysOfWeek.filter((d) => d >= 0 && d <= 6))).sort(
@@ -370,6 +401,82 @@ export function formatRepeatDaysLabel(daysOfWeek: number[]): string {
   return unique.map((d) => SHORT_DAY_NAMES[d]).join(', ');
 }
 
+export function resolveRoutineTimingForWeekday(
+  slot: Pick<RoutineSlot, 'startMinutes' | 'durationMinutes' | 'dayOverrides'>,
+  dayOfWeek: number
+): { startMinutes: number; durationMinutes: number; isCustomDayTime: boolean } {
+  const override = slot.dayOverrides?.[dayOfWeek];
+  if (!override || !Number.isFinite(override.startMinutes)) {
+    return {
+      startMinutes: slot.startMinutes,
+      durationMinutes: slot.durationMinutes,
+      isCustomDayTime: false,
+    };
+  }
+  const startMinutes = Math.max(0, Math.min(1435, Math.round(override.startMinutes)));
+  const durationMinutes =
+    typeof override.durationMinutes === 'number' && Number.isFinite(override.durationMinutes)
+      ? Math.max(5, Math.min(480, Math.round(override.durationMinutes)))
+      : slot.durationMinutes;
+  const isCustomDayTime =
+    startMinutes !== slot.startMinutes || durationMinutes !== slot.durationMinutes;
+  return { startMinutes, durationMinutes, isCustomDayTime };
+}
+
+export function setRoutineDayOverride(
+  slot: RoutineSlot,
+  dayOfWeek: number,
+  override: { startMinutes: number; durationMinutes?: number } | null
+): Pick<RoutineSlot, 'dayOverrides'> {
+  const next: Record<number, { startMinutes: number; durationMinutes?: number }> = {
+    ...(slot.dayOverrides ?? {}),
+  };
+  if (
+    !override ||
+    (override.startMinutes === slot.startMinutes &&
+      (override.durationMinutes === undefined || override.durationMinutes === slot.durationMinutes))
+  ) {
+    delete next[dayOfWeek];
+  } else {
+    next[dayOfWeek] = {
+      startMinutes: Math.max(0, Math.min(1435, Math.round(override.startMinutes))),
+      ...(override.durationMinutes !== undefined
+        ? { durationMinutes: Math.max(5, Math.min(480, Math.round(override.durationMinutes))) }
+        : {}),
+    };
+  }
+  return {
+    dayOverrides: Object.keys(next).length > 0 ? next : undefined,
+  };
+}
+
+export function removeWeekdayFromRoutine(
+  slot: RoutineSlot,
+  dayOfWeek: number
+): Pick<RoutineSlot, 'daysOfWeek' | 'dayOverrides' | 'isActive'> {
+  const nextDays = slot.daysOfWeek.filter((d) => d !== dayOfWeek);
+  const nextOverrides = { ...(slot.dayOverrides ?? {}) };
+  delete nextOverrides[dayOfWeek];
+  return {
+    daysOfWeek: nextDays,
+    dayOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+    isActive: nextDays.length > 0 ? slot.isActive : false,
+  };
+}
+
+export function excludeRoutineDate(
+  slot: RoutineSlot,
+  dateKey: string
+): Pick<RoutineSlot, 'excludedDates'> {
+  const existing = slot.excludedDates ?? [];
+  if (existing.includes(dateKey)) {
+    return { excludedDates: existing };
+  }
+  return {
+    excludedDates: [...existing, dateKey].sort(),
+  };
+}
+
 export function getActiveRoutinesForDate(
   routines: RoutineSlot[],
   dateKey: string
@@ -377,7 +484,26 @@ export function getActiveRoutinesForDate(
   const dayStart = dateKeyToDayStartMs(dateKey);
   const dow = new Date(dayStart).getDay();
   return routines
-    .filter((r) => r.isActive && r.daysOfWeek.includes(dow))
+    .filter(
+      (r) =>
+        r.isActive &&
+        r.daysOfWeek.includes(dow) &&
+        !(r.excludedDates && r.excludedDates.includes(dateKey))
+    )
+    .map((r) => {
+      const resolved = resolveRoutineTimingForWeekday(r, dow);
+      if (
+        resolved.startMinutes === r.startMinutes &&
+        resolved.durationMinutes === r.durationMinutes
+      ) {
+        return r;
+      }
+      return {
+        ...r,
+        startMinutes: resolved.startMinutes,
+        durationMinutes: resolved.durationMinutes,
+      };
+    })
     .sort((a, b) => a.startMinutes - b.startMinutes || a.sortOrder - b.sortOrder);
 }
 
@@ -481,17 +607,47 @@ export function computeDayTimelineBar(
   };
 }
 
+export interface Day24HourLoopProgress {
+  elapsedMinutes: number;
+  remainingMinutes: number;
+  pctOfDay: number;
+  clockLabel: string;
+}
+
+/**
+ * Pure 24-hour continuous day loop calculator (00:00 -> 24:00).
+ * Always advances with the live clock regardless of whether the user taps Start.
+ */
+export function compute24HourLoopProgress(
+  nowMs: number,
+  dateKey: string
+): Day24HourLoopProgress {
+  const dayStartMs = dateKeyToDayStartMs(dateKey);
+  const rawElapsedMinutes = (nowMs - dayStartMs) / MS_PER_MIN;
+  const elapsedMinutes = Math.max(0, Math.min(1440, Math.floor(rawElapsedMinutes)));
+  const remainingMinutes = Math.max(0, 1440 - elapsedMinutes);
+  const pctOfDay = Math.max(0, Math.min(100, Math.round((elapsedMinutes / 1440) * 100)));
+  return {
+    elapsedMinutes,
+    remainingMinutes,
+    pctOfDay,
+    clockLabel: formatTimeShort(nowMs),
+  };
+}
+
 export interface ExecutionSlot {
   id: string;
   key: string; // stable unique key per day e.g. blockId or routineId:dateKey
   title: string;
   kind: 'BLOCK' | 'EVENT' | 'ROUTINE';
+  itemType?: TimelineItemType;
   category: RoutineCategory;
   startMs: number;
   endMs: number;
   alarmEnabled: boolean;
   warnBeforeMinutes: number;
   isCompleted: boolean;
+  isMissed?: boolean;
   blockId?: string;
   taskId?: string;
   routineId?: string;
@@ -503,15 +659,27 @@ export interface AutopilotEvaluation {
   minutesUntilNext: number | null;
   minutesLeftInCurrent: number | null;
   startPingSlot: ExecutionSlot | null;
+  endAlarmSlot: ExecutionSlot | null;
   headsUpWarningSlot: ExecutionSlot | null;
 }
 
+function resolveSlotType(slot: ExecutionSlot): TimelineItemType {
+  return (
+    slot.itemType ??
+    classifyTimelineItemType({
+      title: slot.title,
+      kind: slot.kind,
+      category: slot.category,
+    })
+  );
+}
+
 /**
- * Pure continuous execution evaluator. Runs every second/tick to determine:
- * - What you should be doing right now
- * - What comes up next (with countdown)
- * - Whether a Start-Time Alarm Ping should fire right now
- * - Whether a 5-min Transition Warning should chime before switching
+ * Pure continuous 24-hour execution evaluator. Runs every second/tick with strict
+ * 3-category separation:
+ * - `anchor`  (Wake Up / Sleep): fires a gentle dismissible Reminder Ping ONLY at its single time.
+ * - `routine` (Meals / Workout / Entertainment): NEVER fires harsh alarms or Focus Timer popups.
+ * - `task`    (Work / School / Business / Goals): full start ping, heads-up warning, and end check-in.
  */
 export function evaluateAutopilotTick(
   slots: ExecutionSlot[],
@@ -520,17 +688,22 @@ export function evaluateAutopilotTick(
     autopilotEnabled: boolean;
     activeFocusBlockId?: string | null;
     dismissedStartKeys: ReadonlySet<string>;
+    dismissedEndKeys?: ReadonlySet<string>;
     warnedEndKeys: ReadonlySet<string>;
     snoozedUntilMs?: ReadonlyMap<string, number>;
   }
 ): AutopilotEvaluation {
   const sorted = [...slots].sort((a, b) => a.startMs - b.startMs);
+  const isBanked = (s: ExecutionSlot) => s.isCompleted || Boolean(s.isMissed);
+  const isTask = (s: ExecutionSlot) => resolveSlotType(s) === 'task';
 
   const currentSlot =
-    sorted.find((s) => !s.isCompleted && nowMs >= s.startMs && nowMs < s.endMs) ?? null;
+    sorted.find((s) => isTask(s) && !isBanked(s) && nowMs >= s.startMs && nowMs < s.endMs) ?? null;
 
   const nextSlot =
-    sorted.find((s) => !s.isCompleted && s.startMs > nowMs && s.id !== currentSlot?.id) ?? null;
+    sorted.find(
+      (s) => isTask(s) && !isBanked(s) && s.startMs > nowMs && s.id !== currentSlot?.id
+    ) ?? null;
 
   const minutesUntilNext = nextSlot
     ? Math.max(1, Math.ceil((nextSlot.startMs - nowMs) / MS_PER_MIN))
@@ -541,34 +714,72 @@ export function evaluateAutopilotTick(
     : null;
 
   let startPingSlot: ExecutionSlot | null = null;
+  let endAlarmSlot: ExecutionSlot | null = null;
   let headsUpWarningSlot: ExecutionSlot | null = null;
 
   if (options.autopilotEnabled) {
-    // Trigger Start Ping if we are within [effectiveStart, effectiveStart + 2m] and not already started/dismissed
+    // 1. Start Ping: gentle Reminder Ping for Day Anchors, standard Start Ping for Focus Tasks.
+    //    Daily Routines / Life Perks NEVER fire harsh start alarms.
     for (const slot of sorted) {
-      if (slot.isCompleted || !slot.alarmEnabled) continue;
+      if (isBanked(slot) || !slot.alarmEnabled) continue;
+      const slotType = resolveSlotType(slot);
+      if (slotType === 'routine') continue;
       if (slot.blockId && options.activeFocusBlockId === slot.blockId) continue;
       if (options.dismissedStartKeys.has(slot.key)) continue;
 
       const snoozeTarget = options.snoozedUntilMs?.get(slot.key);
       const effectiveStartMs = snoozeTarget ?? slot.startMs;
 
-      if (nowMs >= effectiveStartMs && nowMs < effectiveStartMs + 2 * MS_PER_MIN && nowMs < slot.endMs) {
+      if (slotType === 'anchor') {
+        if (nowMs >= effectiveStartMs && nowMs < effectiveStartMs + 2 * MS_PER_MIN) {
+          startPingSlot = slot;
+          break;
+        }
+      } else if (
+        nowMs >= effectiveStartMs &&
+        nowMs < effectiveStartMs + 2 * MS_PER_MIN &&
+        nowMs < slot.endMs
+      ) {
         startPingSlot = slot;
         break;
       }
     }
 
-    // Trigger Heads-Up Warning (e.g. 5 min before current slot ends)
+    // 2. End-of-Slot Banking Alarm: Focus Tasks ONLY (never Anchors or Lifestyle Routines)
+    //    Strictly fires ONLY when the task's scheduled end time is actually due, never before.
+    if (!startPingSlot) {
+      for (const slot of sorted) {
+        if (isBanked(slot) || !slot.alarmEnabled) continue;
+        if (resolveSlotType(slot) !== 'task') continue;
+        if (slot.endMs <= slot.startMs) continue;
+        if (slot.blockId && options.activeFocusBlockId === slot.blockId) continue;
+        if (options.dismissedEndKeys?.has(slot.key)) continue;
+
+        const snoozeEndTarget = options.snoozedUntilMs?.get(`end:${slot.key}`);
+        const effectiveEndMs = Math.max(slot.endMs, snoozeEndTarget ?? slot.endMs);
+
+        if (nowMs >= effectiveEndMs && nowMs < effectiveEndMs + 2 * MS_PER_MIN) {
+          endAlarmSlot = slot;
+          break;
+        }
+      }
+    }
+
+    // 3. Heads-Up Warning: Focus Tasks ONLY
     if (
       currentSlot &&
+      resolveSlotType(currentSlot) === 'task' &&
       currentSlot.alarmEnabled &&
       currentSlot.warnBeforeMinutes > 0 &&
       !options.warnedEndKeys.has(currentSlot.key)
     ) {
       const remainingMs = currentSlot.endMs - nowMs;
       const warnWindowMs = currentSlot.warnBeforeMinutes * MS_PER_MIN;
-      if (remainingMs > 0 && remainingMs <= warnWindowMs && currentSlot.endMs - currentSlot.startMs > warnWindowMs) {
+      if (
+        remainingMs > 0 &&
+        remainingMs <= warnWindowMs &&
+        currentSlot.endMs - currentSlot.startMs > warnWindowMs
+      ) {
         headsUpWarningSlot = currentSlot;
       }
     }
@@ -580,6 +791,7 @@ export function evaluateAutopilotTick(
     minutesUntilNext,
     minutesLeftInCurrent,
     startPingSlot,
+    endAlarmSlot,
     headsUpWarningSlot,
   };
 }
@@ -593,12 +805,15 @@ export function buildProtectedBusyEventsForDate(
   events: import('./types').FixedEvent[],
   routines: RoutineSlot[] | undefined,
   dateKey: string,
-  ianaTimezone = 'UTC'
+  ianaTimezone = 'UTC',
+  useUserTimezone = false
 ): import('./types').FixedEvent[] {
   const activeRoutines = getActiveRoutinesForDate(routines ?? [], dateKey);
   if (activeRoutines.length === 0) return events;
 
-  const dayStartMs = dateKeyToDayStartMs(dateKey);
+  const dayStartMs = useUserTimezone
+    ? zonedDateKeyToDayStartMs(dateKey, ianaTimezone)
+    : dateKeyToDayStartMs(dateKey);
   const existingTitlesOnDate = new Set<string>();
   for (const ev of events) {
     if (ev.startAt.slice(0, 10) === dateKey || Math.abs(new Date(ev.startAt).getTime() - dayStartMs) < 24 * 60 * MS_PER_MIN) {
@@ -644,9 +859,17 @@ export function findConflictingRoutineOrEvent(
   endMs: number,
   events: import('./types').FixedEvent[],
   routines: RoutineSlot[] | undefined,
-  dateKey: string
+  dateKey: string,
+  ianaTimezone?: string,
+  useUserTimezone = false
 ): { title: string; startMs: number; endMs: number } | null {
-  const protectedEvents = buildProtectedBusyEventsForDate(events, routines, dateKey);
+  const protectedEvents = buildProtectedBusyEventsForDate(
+    events,
+    routines,
+    dateKey,
+    ianaTimezone ?? 'UTC',
+    useUserTimezone
+  );
   for (const ev of protectedEvents) {
     const evStart = new Date(ev.startAt).getTime();
     const evEnd = new Date(ev.endAt).getTime();

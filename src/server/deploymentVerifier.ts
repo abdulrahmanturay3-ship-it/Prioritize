@@ -22,7 +22,7 @@ export interface VerifyDeploymentOptions {
 
 /**
  * Runs a non-destructive standalone web deployment smoke verification suite against a
- * running Prioritize 2.0 origin (local production build or live HTTPS custom domain).
+ * running Prioritize origin (local production build or live HTTPS custom domain).
  */
 export async function verifyStandaloneDeployment(
   options: VerifyDeploymentOptions

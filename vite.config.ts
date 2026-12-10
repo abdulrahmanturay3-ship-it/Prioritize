@@ -1,7 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import os from 'os';
 import path from 'path';
 import { defineConfig } from 'vite';
 
@@ -14,38 +13,38 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         manifest: {
           id: '/',
-          name: 'Prioritize 2.0',
+          name: 'Prioritize',
           short_name: 'Prioritize',
           description:
-            'Simple daily task planner with visual timeline, focus timer, and reminders.',
+            'Turn messy, overwhelming days into one calm, visual timeline. Built to balance work, school, business, and life.',
           theme_color: '#5B4BE7',
-          background_color: '#F7F6FF',
+          background_color: '#151628',
           display: 'standalone',
           display_override: ['window-controls-overlay', 'standalone'],
           orientation: 'any',
           categories: ['productivity', 'utilities'],
-          start_url: '/',
+          start_url: '/app',
           scope: '/',
           shortcuts: [
             {
               name: 'Add Task',
               short_name: 'Add',
-              description: 'Quickly add a task with a reminder',
-              url: '/?action=add',
+              description: 'Quickly add a task to your visual timeline',
+              url: '/app?action=add',
               icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
             {
               name: 'Calendar',
               short_name: 'Calendar',
               description: 'Plan tasks across the month',
-              url: '/?tab=calendar',
+              url: '/app?tab=calendar',
               icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
             {
               name: 'Dashboard',
               short_name: 'Dashboard',
-              description: 'Check task stats, alarms, and Pro tools',
-              url: '/?tab=dashboard',
+              description: 'Check daily momentum, notifications, and settings',
+              url: '/app?tab=dashboard',
               icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
           ],
@@ -69,10 +68,34 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          screenshots: [
+            {
+              src: '/screenshots/mobile-timeline.png',
+              sizes: '390x844',
+              type: 'image/png',
+              form_factor: 'narrow',
+              label: 'Today timeline with live countdown and Charlie Blue companion',
+            },
+            {
+              src: '/screenshots/mobile-charlie.png',
+              sizes: '390x844',
+              type: 'image/png',
+              form_factor: 'narrow',
+              label: 'Charlie Blue AI companion with smart schedule starters',
+            },
+            {
+              src: '/screenshots/desktop-workspace.png',
+              sizes: '1280x720',
+              type: 'image/png',
+              form_factor: 'wide',
+              label: 'Desktop Prioritize workspace with Inbox Queue and Day Capacity',
+            },
+          ],
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
+          globIgnores: ['assets/aistudio/**'],
           navigateFallbackDenylist: [
             /^\/api\//,
             /^\/healthz$/,
@@ -116,10 +139,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
-          resolveTempFolder: () =>
-            path.join(os.tmpdir(), `prioritize-pwa-dev-${process.getuid?.() ?? 'dev'}`),
+          enabled: false,
         },
       }),
     ],

@@ -38,6 +38,7 @@ import { attachLiveVoiceServer } from './aiRoutes.ts';
 import {
   createAutopilotDispatcher,
   initializeVapidConfig,
+  initializeVapidConfigSafe,
   SchedulerConfigurationError,
   shouldRunInProcessScheduler,
   validateProductionSchedulerConfig,
@@ -569,6 +570,33 @@ test('initializeVapidConfig disables Web Push safely when omitted in production,
   assert.equal(prodCfg.configured, true);
   assert.equal(prodCfg.publicKey, validPair.publicKey);
   assert.equal(prodCfg.isEphemeralDevKey, false);
+
+  // Production valid persistent key pair with bare email VAPID_SUBJECT -> normalizes to mailto:
+  const bareEmailCfg = initializeVapidConfig(
+    {
+      NODE_ENV: 'production',
+      VAPID_PUBLIC_KEY: validPair.publicKey,
+      VAPID_PRIVATE_KEY: validPair.privateKey,
+      VAPID_SUBJECT: 'owner@prioritize.day',
+    },
+    webpush
+  );
+  assert.equal(bareEmailCfg.configured, true);
+  assert.equal(bareEmailCfg.subject, 'mailto:owner@prioritize.day');
+
+  // Production safe startup wrapper degrades invalid/partial VAPID keys to disabled (503) without ephemeral keys
+  const safeInvalidCfg = initializeVapidConfigSafe(
+    {
+      NODE_ENV: 'production',
+      VAPID_PUBLIC_KEY: 'invalid-public',
+      VAPID_PRIVATE_KEY: fakePrivate,
+      VAPID_SUBJECT: 'not-a-valid-subject',
+    },
+    webpush
+  );
+  assert.equal(safeInvalidCfg.configured, false);
+  assert.equal(safeInvalidCfg.publicKey, null);
+  assert.equal(safeInvalidCfg.isEphemeralDevKey, false);
 
   // Development omitting both -> generates ephemeral key
   const devCfg = initializeVapidConfig({ NODE_ENV: 'development' }, webpush);

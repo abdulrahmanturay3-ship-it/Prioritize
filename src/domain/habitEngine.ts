@@ -276,3 +276,191 @@ export function buildCompletedRoutineKeySet(
   }
   return set;
 }
+
+export interface HabitScheduleMeta {
+  baseIcon: string;
+  reminderMinutes: number | null;
+  durationMinutes: number | null;
+  goalDays: number | null;
+}
+
+export interface HabitGoalProgress {
+  completedInWindow: number;
+  goalDays: number | null;
+  dayNumber: number;
+  percent: number;
+}
+
+export interface TimedHabitTimelineItem {
+  habit: Habit;
+  stats: HabitStreakStats;
+  meta: HabitScheduleMeta;
+  goalProgress: HabitGoalProgress;
+  startMinutes: number;
+  durationMinutes: number;
+}
+
+/**
+ * Encodes optional durationMinutes & goalDays compatibly inside habit.icon (<= 32 chars)
+ * so both Cloud SQL PostgreSQL (no DDL migration required) and localStorage persist them cleanly.
+ * Example: encodeHabitIconMeta('flame', 120, 14) => 'flame|d120|g14'
+ */
+export function encodeHabitIconMeta(
+  baseIcon: string,
+  durationMinutes?: number | null,
+  goalDays?: number | null
+): string {
+  const cleanBase = (baseIcon || 'flame').split('|')[0].trim().slice(0, 14) || 'flame';
+  const parts = [cleanBase];
+  if (typeof durationMinutes === 'number' && Number.isFinite(durationMinutes) && durationMinutes >= 5) {
+    const clampedDur = Math.max(5, Math.min(480, Math.round(durationMinutes)));
+    parts.push(`d${clampedDur}`);
+  }
+  if (typeof goalDays === 'number' && Number.isFinite(goalDays) && goalDays >= 1) {
+    const clampedGoal = Math.max(1, Math.min(365, Math.round(goalDays)));
+    parts.push(`g${clampedGoal}`);
+  }
+  return parts.join('|').slice(0, 32);
+}
+
+/**
+ * Parses durationMinutes and goalDays from either explicit Habit properties or encoded habit.icon.
+ */
+export function parseHabitScheduleMeta(
+  habit: Pick<Habit, 'icon' | 'reminderMinutes' | 'durationMinutes' | 'goalDays'>
+): HabitScheduleMeta {
+  const rawIcon = typeof habit.icon === 'string' ? habit.icon : 'flame';
+  const segments = rawIcon.split('|');
+  const baseIcon = segments[0]?.trim() || 'flame';
+
+  let parsedDuration: number | null =
+    typeof habit.durationMinutes === 'number' && Number.isFinite(habit.durationMinutes)
+      ? Math.max(5, Math.min(480, Math.round(habit.durationMinutes)))
+      : null;
+  let parsedGoal: number | null =
+    typeof habit.goalDays === 'number' && Number.isFinite(habit.goalDays)
+      ? Math.max(1, Math.min(365, Math.round(habit.goalDays)))
+      : null;
+
+  for (const seg of segments.slice(1)) {
+    if (parsedDuration === null && /^d\d+$/.test(seg)) {
+      const val = Number.parseInt(seg.slice(1), 10);
+      if (Number.isFinite(val) && val >= 5 && val <= 480) parsedDuration = val;
+    }
+    if (parsedGoal === null && /^g\d+$/.test(seg)) {
+      const val = Number.parseInt(seg.slice(1), 10);
+      if (Number.isFinite(val) && val >= 1 && val <= 365) parsedGoal = val;
+    }
+  }
+
+  const reminderMinutes =
+    typeof habit.reminderMinutes === 'number' &&
+    Number.isFinite(habit.reminderMinutes) &&
+    habit.reminderMinutes >= 0 &&
+    habit.reminderMinutes <= 1439
+      ? Math.round(habit.reminderMinutes)
+      : null;
+
+  return {
+    baseIcon,
+    reminderMinutes,
+    durationMinutes: parsedDuration,
+    goalDays: parsedGoal,
+  };
+}
+
+export function formatHabitDurationLabel(minutes: number | null | undefined): string {
+  if (!minutes || minutes <= 0) return '';
+  if (minutes < 60) return `${minutes}m`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+/**
+ * Computes progress toward a 7-day, 14-day, or 30-day habit challenge window.
+ */
+export function computeHabitGoalProgress(
+  habit: Habit,
+  logs: HabitLog[],
+  todayKey: string
+): HabitGoalProgress {
+  const meta = parseHabitScheduleMeta(habit);
+  if (!meta.goalDays) {
+    return { completedInWindow: 0, goalDays: null, dayNumber: 0, percent: 0 };
+  }
+
+  const windowStart = addDaysToDateKey(todayKey, -(meta.goalDays - 1));
+  const completedDates = new Set<string>();
+  for (const log of logs) {
+    if (log.habitId !== habit.id) continue;
+    if (log.completedCount < Math.max(1, habit.targetPerDay)) continue;
+    if (log.localDate >= windowStart && log.localDate <= todayKey) {
+      completedDates.add(log.localDate);
+    }
+  }
+
+  const completedInWindow = completedDates.size;
+  const doneToday = completedDates.has(todayKey);
+  const dayNumber = Math.min(meta.goalDays, doneToday ? completedInWindow : completedInWindow + 1);
+  const percent = Math.min(100, Math.round((completedInWindow / meta.goalDays) * 100));
+
+  return {
+    completedInWindow,
+    goalDays: meta.goalDays,
+    dayNumber,
+    percent,
+  };
+}
+
+/**
+ * Splits active habits scheduled for `dateKey` into:
+ * - `timedHabits`: habits with a preferred time (`reminderMinutes !== null`) shown as distinct warm
+ *   Habit cards directly on the timeline in chronological order.
+ * - `untimedHabits`: anytime daily habits shown in a compact collapsible check-in strip above the timeline.
+ */
+export function splitTodayHabitsForTimeline(
+  habits: Habit[],
+  logs: HabitLog[],
+  dateKey: string
+): {
+  timedHabits: TimedHabitTimelineItem[];
+  untimedHabits: Array<{
+    habit: Habit;
+    stats: HabitStreakStats;
+    meta: HabitScheduleMeta;
+    goalProgress: HabitGoalProgress;
+  }>;
+} {
+  const activeToday = getActiveHabitsForDate(habits, dateKey);
+  const timedHabits: TimedHabitTimelineItem[] = [];
+  const untimedHabits: Array<{
+    habit: Habit;
+    stats: HabitStreakStats;
+    meta: HabitScheduleMeta;
+    goalProgress: HabitGoalProgress;
+  }> = [];
+
+  for (const habit of activeToday) {
+    const meta = parseHabitScheduleMeta(habit);
+    const stats = computeHabitStreak(habit, logs, dateKey);
+    const goalProgress = computeHabitGoalProgress(habit, logs, dateKey);
+    if (meta.reminderMinutes !== null) {
+      timedHabits.push({
+        habit,
+        stats,
+        meta,
+        goalProgress,
+        startMinutes: meta.reminderMinutes,
+        durationMinutes: meta.durationMinutes ?? 30,
+      });
+    } else {
+      untimedHabits.push({ habit, stats, meta, goalProgress });
+    }
+  }
+
+  timedHabits.sort((a, b) => a.startMinutes - b.startMinutes || a.habit.sortOrder - b.habit.sortOrder);
+
+  return { timedHabits, untimedHabits };
+}
+

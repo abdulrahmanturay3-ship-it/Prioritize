@@ -44,6 +44,18 @@ export function format12hPartsLabel(parts: Time12hParts): string {
   return `${parts.hour12}:${String(parts.minute).padStart(2, '0')} ${parts.meridiem}`;
 }
 
+/**
+ * Returns the next upcoming 15-minute boundary in canonical "HH:MM" (00:00..23:45)
+ * so picking a time late at night defaults to the evening instead of 10:00 AM.
+ */
+export function computeNextQuarterHourHHMM(now: Date = new Date()): string {
+  const totalMinutes = now.getHours() * 60 + now.getMinutes();
+  const nextQuarter = Math.min(23 * 60 + 45, Math.ceil((totalMinutes + 1) / 15) * 15);
+  const h = Math.floor(nextQuarter / 60);
+  const m = nextQuarter % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export interface AnchorLike {
   id: string;
   startTime: string;
@@ -165,7 +177,7 @@ export function computeTaskVerticalProgress(
 
 export interface TimelineEntryLike {
   id: string;
-  kind: 'BLOCK' | 'EVENT' | 'REPEAT';
+  kind: 'BLOCK' | 'EVENT' | 'REPEAT' | 'ANCHOR' | 'HABIT';
   title: string;
   startMs: number;
   endMs: number;
@@ -173,7 +185,9 @@ export interface TimelineEntryLike {
 }
 
 const ENTRY_KIND_PRIORITY: Record<TimelineEntryLike['kind'], number> = {
-  BLOCK: 3,
+  ANCHOR: 5,
+  BLOCK: 4,
+  HABIT: 3,
   EVENT: 2,
   REPEAT: 1,
 };
@@ -184,9 +198,8 @@ function normalizeTimelineTitle(title: string): string {
 
 /**
  * Removes redundant timeline entries on the same day when a Daily Essential (EVENT)
- * or Repeating Routine (REPEAT) has been promoted into an active/scheduled BLOCK
- * (e.g. tapping Start Timer on "Lunch"), preventing duplicate cards on the timeline.
- * Two distinct BLOCKs with the same title at different times of day are preserved.
+ * or Repeating Routine (REPEAT) has been promoted into an active/scheduled BLOCK,
+ * while always preserving Day Boundary Anchors (ANCHOR) untouched.
  */
 export function deduplicateTimelineEntries<T extends TimelineEntryLike>(entries: T[]): T[] {
   const blockTitles = new Set<string>();
@@ -207,6 +220,11 @@ export function deduplicateTimelineEntries<T extends TimelineEntryLike>(entries:
   });
 
   for (const entry of sortedByPriority) {
+    if (entry.kind === 'ANCHOR' || entry.kind === 'HABIT') {
+      kept.push(entry);
+      continue;
+    }
+
     const normTitle = normalizeTimelineTitle(entry.title);
 
     if (entry.kind === 'BLOCK') {
@@ -243,9 +261,8 @@ export function deduplicateTimelineEntries<T extends TimelineEntryLike>(entries:
 
 /**
  * Computes where to render the standalone "Now" beam on the vertical timeline.
- * Returns -1 when not viewing today, when there are no entries, OR when an entry
- * is currently active (startMs <= nowMs < endMs) so "Now" never renders backwards
- * below a later end time while the active card's own progress slider shows Now.
+ * Returns -1 when not viewing today, when there are no entries, OR when a timed entry
+ * is currently active (endMs > startMs && startMs <= nowMs < endMs).
  */
 export function computeNowBeamInsertIndex(
   entries: ReadonlyArray<Pick<TimelineEntryLike, 'startMs' | 'endMs'>>,
@@ -254,7 +271,9 @@ export function computeNowBeamInsertIndex(
 ): number {
   if (!isToday || entries.length === 0) return -1;
 
-  const hasActiveWindow = entries.some((e) => e.startMs <= nowMs && nowMs < e.endMs);
+  const hasActiveWindow = entries.some(
+    (e) => e.endMs > e.startMs && e.startMs <= nowMs && nowMs < e.endMs
+  );
   if (hasActiveWindow) return -1;
 
   const nextIdx = entries.findIndex((e) => e.startMs > nowMs);

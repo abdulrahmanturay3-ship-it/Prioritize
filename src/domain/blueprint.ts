@@ -1,10 +1,10 @@
 import {
+  addDaysToDateKey,
   computeDayCapacity,
-  dateKeyToDayStartMs,
-  formatLocalDateKey,
-  formatTimeShort,
+  formatDateKeyInTimezone,
   hasTimeOverlap,
   scheduleTasksEDF,
+  zonedDateKeyToDayStartMs,
 } from './scheduler.ts';
 import type {
   DayCapacitySummary,
@@ -17,14 +17,19 @@ import type {
   PeakFocus,
   PrimaryGoal,
   Project,
+  RoutineCategory,
+  RoutineSlot,
   StressLevel,
   Task,
   UserPersona,
   UserSettings,
   WorkspaceState,
 } from './types.ts';
+import { buildProtectedBusyEventsForDate } from './routineEngine.ts';
+import { classifyTimelineItemType, getRoutineFlavor } from './timelineCategories.ts';
 
 const MS_PER_MIN = 60_000;
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 
 export interface PersonaPreset {
   id: UserPersona;
@@ -257,7 +262,7 @@ export function parseHHMMToMinutes(hhmm: string): number {
   const h = Number(hStr);
   const m = Number(mStr);
   if (!Number.isFinite(h) || !Number.isFinite(m)) return 540;
-  return Math.max(0, Math.min(1435, h * 60 + m));
+  return Math.max(0, Math.min(1439, h * 60 + m));
 }
 
 export function computeSleepAndWakeMetrics(wakeMinutes: number, sleepMinutes: number): {
@@ -370,6 +375,137 @@ export function buildPersonalEssentialAnchors(
   ];
 }
 
+/**
+ * Generates non-overlapping Human Boundaries for onboarding Screen 2:
+ * Morning tea & start, Breakfast, Lunch break, Go for a walk, and Supper.
+ * All times adapt smoothly to wake/sleep rhythm (including early birds & night owls).
+ */
+export function buildHumanBoundaryAnchors(
+  wakeMinutes: number,
+  sleepMinutes: number
+): OnboardingAnchorDraft[] {
+  const safeWake = Math.max(240, Math.min(780, Math.round(wakeMinutes))); // 4:00 AM .. 1:00 PM
+  const effectiveSleep =
+    sleepMinutes <= wakeMinutes
+      ? 1410
+      : Math.max(safeWake + 420, Math.min(1420, Math.round(sleepMinutes)));
+
+  // 1. Morning tea & start (15m after wake, 20m duration)
+  const teaStart = Math.min(safeWake + 15, effectiveSleep - 240);
+  const teaEnd = teaStart + 20;
+
+  // 2. Breakfast (45m after wake / at least 10m after tea, 30m duration)
+  const breakfastStart = Math.max(teaEnd + 10, safeWake + 45);
+  const breakfastEnd = breakfastStart + 30;
+
+  // 3. Lunch break (around 12:30 PM, cleanly at least 2h after breakfast, 45m duration)
+  const lunchStart = Math.min(
+    effectiveSleep - 180,
+    Math.max(750, breakfastEnd + 120)
+  );
+  const lunchEnd = lunchStart + 45;
+
+  // 4. Go for a walk (recharge break around 5:00 PM, 30m duration, 1-tap opt-in)
+  const walkStart = Math.min(
+    effectiveSleep - 120,
+    Math.max(1020, lunchEnd + 150)
+  );
+  const walkEnd = walkStart + 30;
+
+  // 5. Supper (around 7:00 PM, cleanly after walk and at least 90m before wind down, 45m duration)
+  const preferredSupper = Math.min(1140, effectiveSleep - 90);
+  const supperStart = Math.min(
+    1365,
+    Math.max(walkEnd + 30, preferredSupper)
+  );
+  const supperEnd = Math.min(1435, supperStart + 45);
+
+  return [
+    {
+      id: 'boundary-morning-tea',
+      title: 'Morning tea & start',
+      category: 'BREAK',
+      startTime: formatMinutesToHHMM(teaStart),
+      endTime: formatMinutesToHHMM(teaEnd),
+      enabled: true,
+    },
+    {
+      id: 'boundary-breakfast',
+      title: 'Breakfast',
+      category: 'LUNCH',
+      startTime: formatMinutesToHHMM(breakfastStart),
+      endTime: formatMinutesToHHMM(breakfastEnd),
+      enabled: true,
+    },
+    {
+      id: 'boundary-lunch',
+      title: 'Lunch break',
+      category: 'LUNCH',
+      startTime: formatMinutesToHHMM(lunchStart),
+      endTime: formatMinutesToHHMM(lunchEnd),
+      enabled: true,
+    },
+    {
+      id: 'boundary-walk',
+      title: 'Go for a walk',
+      category: 'BREAK',
+      startTime: formatMinutesToHHMM(walkStart),
+      endTime: formatMinutesToHHMM(walkEnd),
+      enabled: false,
+    },
+    {
+      id: 'boundary-supper',
+      title: 'Supper',
+      category: 'LUNCH',
+      startTime: formatMinutesToHHMM(supperStart),
+      endTime: formatMinutesToHHMM(supperEnd),
+      enabled: true,
+    },
+  ];
+}
+
+/**
+ * Updates an onboarding anchor's start time while preserving its original duration
+ * and clamping cleanly before midnight.
+ */
+export function updateAnchorStartTime(
+  anchor: OnboardingAnchorDraft,
+  nextStartHHMM: string
+): OnboardingAnchorDraft {
+  const prevStart = parseHHMMToMinutes(anchor.startTime);
+  const prevEnd = parseHHMMToMinutes(anchor.endTime);
+  const duration = Math.max(15, Math.min(120, prevEnd > prevStart ? prevEnd - prevStart : 30));
+  const nextStart = Math.max(0, Math.min(1435 - duration, parseHHMMToMinutes(nextStartHHMM)));
+  return {
+    ...anchor,
+    startTime: formatMinutesToHHMM(nextStart),
+    endTime: formatMinutesToHHMM(nextStart + duration),
+  };
+}
+
+/**
+ * Recalculates unedited human boundary anchor times when Wake Up or Wind Down changes,
+ * preserving each boundary's enabled toggle and any user-customized times.
+ */
+export function rebalanceHumanBoundaryAnchorsForWakeSleep(
+  anchors: OnboardingAnchorDraft[],
+  nextWakeMinutes: number,
+  nextSleepMinutes: number,
+  manuallyEditedIds: ReadonlySet<string>
+): OnboardingAnchorDraft[] {
+  const fresh = buildHumanBoundaryAnchors(nextWakeMinutes, nextSleepMinutes);
+  const freshById = new Map(fresh.map((a) => [a.id, a]));
+  return anchors.map((anchor) => {
+    const recomputed = freshById.get(anchor.id);
+    if (!recomputed || manuallyEditedIds.has(anchor.id)) return anchor;
+    return {
+      ...anchor,
+      startTime: recomputed.startTime,
+      endTime: recomputed.endTime,
+    };
+  });
+}
+
 export function createInitialOnboardingDraft(ianaTimezone = 'UTC'): OnboardingDraft {
   const preset = PERSONA_PRESETS.WORKER;
   const cityPart = ianaTimezone.includes('/')
@@ -451,21 +587,163 @@ export interface GeneratedBlueprintResult {
 }
 
 /**
- * Pure deterministic Day Blueprint generator from the 9-step Personal Rhythm interview.
- * Produces conflict-free EDF schedule blocks respecting locked anchors, working hours, and buffers.
+ * Derives sensible default work/focus boundaries from a user's wake and sleep times
+ * so changing wake/sleep rhythm (e.g., 11:00 PM Wind Down or Night Owl) keeps workEndMinutes aligned.
+ */
+export function deriveWorkWindowForWakeSleep(
+  wakeMinutes: number,
+  sleepMinutes: number
+): { workStartMinutes: number; workEndMinutes: number } {
+  const effectiveSleep = sleepMinutes <= wakeMinutes ? sleepMinutes + 1440 : sleepMinutes;
+  const workStartMinutes = Math.max(300, Math.min(1260, wakeMinutes + 90));
+  const desiredEnd = Math.max(workStartMinutes + 180, effectiveSleep - 120);
+  const workEndMinutes = Math.max(workStartMinutes + 180, Math.min(1440, desiredEnd));
+  return { workStartMinutes, workEndMinutes };
+}
+
+export type OnboardingPreviewItem =
+  | {
+      kind: 'boundary';
+      id: string;
+      title: string;
+      startMinutes: number;
+      endMinutes: number;
+    }
+  | {
+      kind: 'task';
+      id: string;
+      title: string;
+      estimateMinutes: number;
+      startMinutes: number;
+      endMinutes: number;
+      isTomorrow?: boolean;
+    };
+
+/**
+ * Computes the honest chronological preview shown on Step 5 of onboarding.
+ * Uses the user's current wall-clock time (`nowMs`) so late-afternoon or evening
+ * onboarding previews upcoming times instead of misleadingly showing 9:00 AM.
+ */
+export function computeOnboardingPreviewTimeline(
+  draft: OnboardingDraft,
+  nowMs: number
+): OnboardingPreviewItem[] {
+  const activeBoundaries = draft.anchors
+    .filter((a) => a.category !== 'MEETING' && a.enabled && a.title.trim())
+    .map((a) => ({
+      kind: 'boundary' as const,
+      id: a.id,
+      title: a.title,
+      startMinutes: parseHHMMToMinutes(a.startTime),
+      endMinutes: parseHHMMToMinutes(a.endTime),
+    }))
+    .sort((a, b) => a.startMinutes - b.startMinutes);
+
+  const effectiveSleepEnd =
+    draft.sleepMinutes <= draft.wakeMinutes
+      ? draft.sleepMinutes + 1440
+      : draft.sleepMinutes;
+
+  const nowDate = new Date(nowMs);
+  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const roundedNowMin = Math.ceil(nowMinutes / 15) * 15;
+  const morningStartMin = Math.max(draft.wakeMinutes + 90, 9 * 60);
+
+  let cursor = Math.max(morningStartMin, roundedNowMin);
+
+  const placedTasks = draft.tasks.map((task) => {
+    if (task.preferredStartTime) {
+      const start = parseHHMMToMinutes(task.preferredStartTime);
+      const end = start + task.estimateMinutes;
+      const isTomorrow = end <= nowMinutes;
+      return {
+        kind: 'task' as const,
+        id: task.id,
+        title: task.title,
+        estimateMinutes: task.estimateMinutes,
+        startMinutes: start,
+        endMinutes: end,
+        isTomorrow,
+      };
+    }
+
+    let start = cursor;
+    for (let guard = 0; guard < 10; guard++) {
+      const end = start + task.estimateMinutes;
+      const hit = activeBoundaries.find(
+        (b) => start < b.endMinutes && end > b.startMinutes
+      );
+      if (!hit) break;
+      start = hit.endMinutes + 15;
+    }
+
+    if (start + task.estimateMinutes > effectiveSleepEnd) {
+      // Past today's wind-down window: show cleanly as tomorrow's morning slot
+      let tomorrowStart = morningStartMin;
+      for (let guard = 0; guard < 10; guard++) {
+        const end = tomorrowStart + task.estimateMinutes;
+        const hit = activeBoundaries.find(
+          (b) => tomorrowStart < b.endMinutes && end > b.startMinutes
+        );
+        if (!hit) break;
+        tomorrowStart = hit.endMinutes + 15;
+      }
+      return {
+        kind: 'task' as const,
+        id: task.id,
+        title: task.title,
+        estimateMinutes: task.estimateMinutes,
+        startMinutes: tomorrowStart,
+        endMinutes: tomorrowStart + task.estimateMinutes,
+        isTomorrow: true,
+      };
+    }
+
+    const end = start + task.estimateMinutes;
+    cursor = end + 15;
+    return {
+      kind: 'task' as const,
+      id: task.id,
+      title: task.title,
+      estimateMinutes: task.estimateMinutes,
+      startMinutes: start,
+      endMinutes: end,
+      isTomorrow: false,
+    };
+  });
+
+  return [...activeBoundaries, ...placedTasks].sort(
+    (a, b) => a.startMinutes - b.startMinutes
+  );
+}
+
+/**
+ * Pure deterministic Day Blueprint generator from the Personal Rhythm onboarding flow.
+ * Produces conflict-free EDF schedule blocks respecting locked anchors, working hours,
+ * user timezone, and live clock so brand-new onboarding tasks NEVER land already past-due.
  */
 export function buildDayBlueprintFromOnboarding(
   draft: OnboardingDraft,
   nowMs: number,
-  userOverrides?: { uid?: string; email?: string }
+  userOverrides?: { uid?: string; email?: string },
+  options?: { useUserTimezone?: boolean }
 ): GeneratedBlueprintResult {
-  const todayKey = formatLocalDateKey(nowMs);
-  const dayStart = dateKeyToDayStartMs(todayKey);
-  const preset = PERSONA_PRESETS[draft.persona] ?? PERSONA_PRESETS.WORKER;
+  const tz = options?.useUserTimezone ? draft.ianaTimezone || 'UTC' : undefined;
+  const todayKey = formatDateKeyInTimezone(nowMs, tz);
+  const dayStart = zonedDateKeyToDayStartMs(todayKey, tz);
 
-  // Ensure work window sits cleanly inside valid bounds
-  const safeWorkStart = Math.max(300, Math.min(1260, draft.workStartMinutes));
-  const safeWorkEnd = Math.max(safeWorkStart + 180, Math.min(1410, draft.workEndMinutes));
+  // Ensure work window never starts before the user wakes up and honors late-night schedules
+  const minWorkStartAfterWake = Math.min(1260, draft.wakeMinutes + 30);
+  const safeWorkStart = Math.max(
+    300,
+    minWorkStartAfterWake,
+    Math.min(1260, draft.workStartMinutes)
+  );
+  const preferredWorkEnd =
+    draft.sleepMinutes <= draft.wakeMinutes
+      ? Math.max(draft.workEndMinutes, 1320)
+      : draft.workEndMinutes;
+  const safeWorkEnd = Math.max(safeWorkStart + 180, Math.min(1440, preferredWorkEnd));
 
   const displayName = draft.displayName.trim() || 'Friend';
   const user: UserSettings = {
@@ -501,11 +779,55 @@ export function buildDayBlueprintFromOnboarding(
 
   const primaryProjectId = inboxId;
 
-  // Convert enabled non-overlapping anchors into locked FixedEvents
+  // Separate onboarding anchors into:
+  // 1) Day Anchors (Wake Up & Sleep) -> tracked strictly via user.wakeMinutes & user.sleepMinutes (no duration blocks)
+  // 2) Daily Routines / Life Perks (Meals, Workout, Entertainment, Breaks) -> repeating daily RoutineSlot (type: 'routine', alarmEnabled: false)
+  // 3) Fixed Work/School Meetings & Classes -> locked FixedEvents (type: 'task')
   const fixedEvents: FixedEvent[] = [];
+  const builtRoutines: RoutineSlot[] = [];
+
   for (const anchor of draft.anchors.filter((a) => a.enabled && a.title.trim().length > 0)) {
     const startMin = parseHHMMToMinutes(anchor.startTime);
     const endMin = parseHHMMToMinutes(anchor.endTime);
+    const itemType = classifyTimelineItemType({
+      title: anchor.title,
+      kind: 'EVENT',
+      category: anchor.category,
+    });
+
+    if (itemType === 'anchor') {
+      // Wake Up & Sleep become single-timestamp boundary markers from user.wakeMinutes / sleepMinutes
+      continue;
+    }
+
+    if (itemType === 'routine') {
+      const durationMinutes = Math.max(15, Math.min(180, endMin > startMin ? endMin - startMin : 45));
+      const flavor = getRoutineFlavor(anchor.title, anchor.category);
+      const routineCategory: RoutineCategory =
+        flavor === 'meal'
+          ? 'MEAL'
+          : flavor === 'workout'
+            ? 'WORKOUT'
+            : flavor === 'entertainment'
+              ? 'WIND_DOWN'
+              : 'OTHER';
+      builtRoutines.push({
+        id: `routine-onb-${anchor.id}`,
+        title: anchor.title.trim(),
+        kind: 'EVENT',
+        itemType: 'routine',
+        category: routineCategory,
+        startMinutes: startMin,
+        durationMinutes,
+        daysOfWeek: EVERY_DAY,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
+        isActive: true,
+        sortOrder: builtRoutines.length,
+      });
+      continue;
+    }
+
     if (endMin <= startMin + 10) continue;
     const startMs = dayStart + startMin * MS_PER_MIN;
     const endMs = dayStart + endMin * MS_PER_MIN;
@@ -516,6 +838,7 @@ export function buildDayBlueprintFromOnboarding(
     fixedEvents.push({
       id: `evt-${anchor.id}`,
       title: anchor.title.trim(),
+      itemType: 'task',
       category: anchor.category,
       startAt: new Date(startMs).toISOString(),
       endAt: new Date(endMs).toISOString(),
@@ -527,14 +850,59 @@ export function buildDayBlueprintFromOnboarding(
 
   fixedEvents.sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
 
-  // Build tasks strictly from user priorities (do not inject unwanted dummy tasks when empty)
-  const validDraftTasks: OnboardingTaskDraft[] = draft.tasks.filter(
-    (t) => t.title.trim().length > 0
-  );
+  // Separate onboarding quick starters: lifestyle perks (Workout, Meals, Family, Entertainment)
+  // become gentle daily Routines, while work/school/business/goals become Focus Tasks.
+  const validDraftTasks: OnboardingTaskDraft[] = [];
+  for (const t of draft.tasks.filter((item) => item.title.trim().length > 0)) {
+    const inferredType = classifyTimelineItemType({ title: t.title });
+    if (inferredType === 'anchor') continue;
+    if (inferredType === 'routine') {
+      const flavor = getRoutineFlavor(t.title);
+      const effectiveSleepMinutes =
+        draft.sleepMinutes <= draft.wakeMinutes
+          ? draft.sleepMinutes + 1440
+          : draft.sleepMinutes;
+      const defaultStartMin =
+        flavor === 'workout'
+          ? Math.max(draft.wakeMinutes + 30, 480)
+          : flavor === 'meal'
+            ? 750
+            : flavor === 'entertainment'
+              ? Math.min(effectiveSleepMinutes - 90, 1200)
+              : 1080;
+      const startMinutes = t.preferredStartTime
+        ? parseHHMMToMinutes(t.preferredStartTime)
+        : defaultStartMin;
+      const routineCategory: RoutineCategory =
+        flavor === 'meal'
+          ? 'MEAL'
+          : flavor === 'workout'
+            ? 'WORKOUT'
+            : flavor === 'entertainment'
+              ? 'WIND_DOWN'
+              : 'OTHER';
+      builtRoutines.push({
+        id: `routine-task-${t.id || builtRoutines.length + 1}`,
+        title: t.title.trim(),
+        kind: 'EVENT',
+        itemType: 'routine',
+        category: routineCategory,
+        startMinutes,
+        durationMinutes: Math.max(15, Math.min(180, t.estimateMinutes)),
+        daysOfWeek: EVERY_DAY,
+        alarmEnabled: false,
+        warnBeforeMinutes: 0,
+        isActive: true,
+        sortOrder: builtRoutines.length,
+      });
+      continue;
+    }
+    validDraftTasks.push(t);
+  }
 
   const builtTasks: Task[] = validDraftTasks.map((t, idx) => {
     const targetDate = t.scheduledDateKey || todayKey;
-    const targetDayStart = dateKeyToDayStartMs(targetDate);
+    const targetDayStart = zonedDateKeyToDayStartMs(targetDate, tz);
     return {
       id: `task-${t.id || idx + 1}`,
       projectId: primaryProjectId,
@@ -557,17 +925,26 @@ export function buildDayBlueprintFromOnboarding(
     };
   });
 
-  // Honor any exact start time & date picked by the user during onboarding
+  // Honor any exact start time & date picked by the user during onboarding,
+  // rolling already-elapsed same-day preferred times cleanly to tomorrow so
+  // brand-new onboarding tasks NEVER trigger an immediate "Did you finish?" check-in.
   const pinnedBlocks: WorkspaceState['blocks'] = [];
   const flexibleTasks: Task[] = [];
   builtTasks.forEach((task, idx) => {
     const source = validDraftTasks[idx];
     const targetDate = source?.scheduledDateKey || todayKey;
     if (source?.preferredStartTime) {
-      const targetDayStart = dateKeyToDayStartMs(targetDate);
+      let resolvedDate = targetDate;
+      let targetDayStart = zonedDateKeyToDayStartMs(resolvedDate, tz);
       const startMin = parseHHMMToMinutes(source.preferredStartTime);
-      const startMs = targetDayStart + startMin * MS_PER_MIN;
-      const endMs = startMs + task.estimateMinutes * MS_PER_MIN;
+      let startMs = targetDayStart + startMin * MS_PER_MIN;
+      let endMs = startMs + task.estimateMinutes * MS_PER_MIN;
+      if (resolvedDate === todayKey && endMs <= nowMs) {
+        resolvedDate = addDaysToDateKey(todayKey, 1);
+        targetDayStart = zonedDateKeyToDayStartMs(resolvedDate, tz);
+        startMs = targetDayStart + startMin * MS_PER_MIN;
+        endMs = startMs + task.estimateMinutes * MS_PER_MIN;
+      }
       pinnedBlocks.push({
         id: `blk-pinned-${task.id}`,
         taskId: task.id,
@@ -581,7 +958,7 @@ export function buildDayBlueprintFromOnboarding(
       });
     } else if (targetDate !== todayKey) {
       // Future-dated task without exact clock time: anchor at workStartMinutes on that date
-      const targetDayStart = dateKeyToDayStartMs(targetDate);
+      const targetDayStart = zonedDateKeyToDayStartMs(targetDate, tz);
       const startMs = targetDayStart + safeWorkStart * MS_PER_MIN;
       const endMs = startMs + task.estimateMinutes * MS_PER_MIN;
       pinnedBlocks.push({
@@ -600,20 +977,58 @@ export function buildDayBlueprintFromOnboarding(
     }
   });
 
-  // Anchor scheduling at the beginning of the user's working day so their tasks appear cleanly on today's timeline.
-  const planningCursorMs = dayStart + safeWorkStart * MS_PER_MIN;
+  // Anchor scheduling at the later of workStartMinutes or the current live clock
+  // (rounded up to the next 15-minute slot) so a user onboarding in the afternoon
+  // or late evening NEVER receives brand-new Day-1 tasks already in the past.
+  const workStartMs = dayStart + safeWorkStart * MS_PER_MIN;
+  const effectiveSleepMin =
+    draft.sleepMinutes <= draft.wakeMinutes
+      ? Math.min(1800, draft.sleepMinutes + 1440)
+      : Math.max(safeWorkEnd, draft.sleepMinutes);
+  const awakeEndMs = dayStart + effectiveSleepMin * MS_PER_MIN;
+  const roundedNowMs = Math.ceil(nowMs / (15 * MS_PER_MIN)) * (15 * MS_PER_MIN);
+  const canPlaceRemainingToday = roundedNowMs <= awakeEndMs - 15 * MS_PER_MIN;
+  const planningCursorMs = Math.max(workStartMs, roundedNowMs);
+  const edfSettings: UserSettings =
+    roundedNowMs > dayStart + safeWorkEnd * MS_PER_MIN - 45 * MS_PER_MIN && canPlaceRemainingToday
+      ? { ...user, workEndMinutes: effectiveSleepMin }
+      : user;
   const todayPinnedBlocks = pinnedBlocks.filter(
-    (b) => formatLocalDateKey(new Date(b.startAt).getTime()) === todayKey
+    (b) => formatDateKeyInTimezone(new Date(b.startAt).getTime(), tz) === todayKey
+  );
+  const protectedBusyForEdf = buildProtectedBusyEventsForDate(
+    fixedEvents,
+    builtRoutines,
+    todayKey,
+    user.ianaTimezone,
+    Boolean(tz)
   );
 
-  const edf = scheduleTasksEDF({
-    dateKey: todayKey,
-    nowMs: planningCursorMs,
-    settings: user,
-    events: fixedEvents,
-    lockedBlocks: todayPinnedBlocks,
-    tasksToSchedule: flexibleTasks,
-  });
+  // Align deadline dueAt for today's flexible tasks when onboarding in the evening
+  // after default workEndMinutes so EDF can still place them cleanly before Wind Down.
+  const edfFlexibleTasks: Task[] =
+    edfSettings.workEndMinutes > safeWorkEnd
+      ? flexibleTasks.map((t) =>
+          t.dueLocalDate === todayKey
+            ? {
+                ...t,
+                dueAt: new Date(dayStart + edfSettings.workEndMinutes * MS_PER_MIN).toISOString(),
+              }
+            : t
+        )
+      : flexibleTasks;
+
+  const edf = canPlaceRemainingToday
+    ? scheduleTasksEDF({
+        dateKey: todayKey,
+        nowMs: planningCursorMs,
+        settings: edfSettings,
+        events: protectedBusyForEdf,
+        lockedBlocks: todayPinnedBlocks,
+        tasksToSchedule: edfFlexibleTasks,
+        timezone: tz,
+      })
+    : { placedBlocks: [], unplacedTasks: flexibleTasks };
 
   const allPlacedBlocks = [
     ...pinnedBlocks,
@@ -627,20 +1042,21 @@ export function buildDayBlueprintFromOnboarding(
   }));
 
   const protectedSummary =
-    fixedEvents.length > 0
-      ? fixedEvents.map((e) => `${e.title} (${e.localWallStart})`).join(', ')
+    protectedBusyForEdf.length > 0
+      ? protectedBusyForEdf.map((e) => `${e.title} (${e.localWallStart})`).join(', ')
       : 'No locked events';
 
   const unscheduledTasks = finalTasks.filter((t) => t.status !== 'SCHEDULED');
   const todayBlocksForCapacity = allPlacedBlocks.filter(
-    (b) => formatLocalDateKey(new Date(b.startAt).getTime()) === todayKey
+    (b) => formatDateKeyInTimezone(new Date(b.startAt).getTime(), tz) === todayKey
   );
   const capacity = computeDayCapacity(
     todayKey,
     user,
-    fixedEvents,
+    protectedBusyForEdf,
     todayBlocksForCapacity,
-    unscheduledTasks
+    unscheduledTasks,
+    tz
   );
 
   const unplacedTaskIds = edf.unplacedTasks.map((t) => t.id);
@@ -651,7 +1067,7 @@ export function buildDayBlueprintFromOnboarding(
     tasks: finalTasks,
     events: fixedEvents,
     blocks: allPlacedBlocks,
-    routines: [],
+    routines: builtRoutines,
     habits: [],
     habitLogs: [],
     memoryFacts: [],

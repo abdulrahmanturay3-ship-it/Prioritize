@@ -9,7 +9,9 @@ import {
   Zap,
 } from 'lucide-react';
 import type { DayCapacitySummary, WorkspaceState } from '../../domain/types';
+import type { TaskFeedbackEntry } from '../../domain/executionLearning';
 import { computeDashboardAnalytics } from '../../domain/insightsMetrics';
+import { computeFrictionInsights } from '../../domain/patternLearning';
 import { HABIT_CATEGORY_META } from '../../domain/habitEngine';
 import { formatDurationHuman } from '../../domain/scheduler';
 import { TopographicContourOverlay } from '../artwork/TopographicHeroCanvas';
@@ -18,6 +20,7 @@ interface AnalyticsViewProps {
   workspace: WorkspaceState;
   capacity: DayCapacitySummary;
   todayKey: string;
+  feedbackEntries?: TaskFeedbackEntry[];
   onOpenJarvisAudit: () => void;
   onOpenHabitsInPlan: () => void;
 }
@@ -34,12 +37,24 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   workspace,
   capacity,
   todayKey,
+  feedbackEntries = [],
   onOpenJarvisAudit,
   onOpenHabitsInPlan,
 }) => {
   const analytics = useMemo(
     () => computeDashboardAnalytics(workspace, capacity, todayKey),
     [workspace, capacity, todayKey]
+  );
+
+  const frictionInsights = useMemo(
+    () =>
+      computeFrictionInsights({
+        feedbackEntries,
+        focusSessions: workspace.focusSessions ?? [],
+        blocks: workspace.blocks,
+        todayKey,
+      }),
+    [feedbackEntries, workspace.focusSessions, workspace.blocks, todayKey]
   );
 
   const [chartTab, setChartTab] = useState<'HISTORY' | 'FORECAST'>('HISTORY');
@@ -90,7 +105,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               className="min-h-[38px] px-3.5 rounded-full bg-[#FBC94A] hover:bg-[#F5BE32] text-[#1A1B2E] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer shrink-0"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Jarvis Audit</span>
+              <span>Charlie Blue Audit</span>
             </button>
           </div>
 
@@ -135,6 +150,76 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* 1.5 Charlie Blue 30-Day Deep Review (What worked, what tripped you up, 1 tweak) */}
+      <section
+        data-testid="charlie-friction-review-card"
+        className="rounded-[24px] bg-linear-to-br from-[#F6F4FF] via-white to-[#FFFBF0] border-2 border-[#E2DCFB] p-4 space-y-3"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#4332C8]">
+              <Sparkles className="w-3.5 h-3.5 text-[#5B4BE7]" />
+              <span>Charlie Blue 30-Day Review</span>
+            </div>
+            <h2 className="text-sm font-extrabold text-[#1A1B2E] mt-0.5">
+              {frictionInsights.winsHeadline}
+            </h2>
+          </div>
+          <span className="text-[10px] font-extrabold text-[#52546E] bg-white border border-[#E5E1FA] px-2 py-0.5 rounded-full tabular-nums shrink-0">
+            {frictionInsights.totalObservations}{' '}
+            {frictionInsights.totalObservations === 1 ? 'check-in' : 'check-ins'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {/* What worked */}
+          <div className="rounded-2xl bg-white border border-[#E8E5F8] p-3 space-y-1.5">
+            <div className="text-[11px] font-extrabold text-[#1E7A4F]">What worked</div>
+            <ul className="space-y-1">
+              {frictionInsights.whatWorked.map((line) => (
+                <li key={line} className="text-xs text-[#34364E] leading-snug">
+                  • {line}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* What tripped you up */}
+          <div className="rounded-2xl bg-white border border-[#E8E5F8] p-3 space-y-2">
+            <div className="text-[11px] font-extrabold text-[#B86E14]">What tripped you up</div>
+            {frictionInsights.frictionBreakdown.length > 0 ? (
+              <div className="space-y-1.5">
+                {frictionInsights.frictionBreakdown.slice(0, 3).map((item) => (
+                  <div key={item.tag} className="space-y-0.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-[#1A1B2E]">
+                      <span>{item.label}</span>
+                      <span className="tabular-nums text-[#9E5B08]">{item.pct}%</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-[#FFF4DC] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#D97706]"
+                        style={{ width: `${Math.max(12, item.pct)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[#52546E] leading-snug">
+                {frictionInsights.missedBlocksCount > 0
+                  ? `${frictionInsights.missedBlocksCount} blocks slipped past their window in the last 30 days.`
+                  : 'No recurring obstacles logged yet. Tap a task check-in whenever something slows you down.'}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-[#ECE9FF]/60 border border-[#DDD7FA] px-3 py-2 text-xs font-semibold text-[#31249A] leading-snug">
+          <span className="font-extrabold">Next week&apos;s tweak: </span>
+          {frictionInsights.nextWeekAdjustment}
         </div>
       </section>
 

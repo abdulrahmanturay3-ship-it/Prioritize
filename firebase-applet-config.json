@@ -3,6 +3,7 @@
   "appId": "1:743131495588:web:97891853ddf6ca89083a31",
   "apiKey": "AIzaSyCVgzdSPsLldN3dDAYFgNZ7U3G1Ycnb0gA",
   "authDomain": "lively-decker-3nj8s.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-blueprintplanner-9867b1af-62c9-4035-b0db-5afd62eba250",
   "storageBucket": "lively-decker-3nj8s.firebasestorage.app",
   "messagingSenderId": "743131495588",
   "measurementId": "",

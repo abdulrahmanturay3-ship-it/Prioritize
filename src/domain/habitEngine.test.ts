@@ -2,9 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeFreeTimeGaps,
+  computeHabitGoalProgress,
   computeHabitStreak,
   computeOverallExecutionStreak,
   createStarterHabits,
+  encodeHabitIconMeta,
+  formatHabitDurationLabel,
+  parseHabitScheduleMeta,
+  splitTodayHabitsForTimeline,
 } from './habitEngine';
 import type { FocusSessionRecord, Habit, HabitLog } from './types';
 import { dateKeyToDayStartMs } from './scheduler';
@@ -119,3 +124,67 @@ test('createStarterHabits returns 4 clean starter habits', () => {
   assert.equal(list.length, 4);
   assert.ok(list.every((h) => h.title.length > 0 && h.daysOfWeek.length > 0));
 });
+
+test('encodeHabitIconMeta and parseHabitScheduleMeta roundtrip duration and goal within 32 chars', () => {
+  const encoded = encodeHabitIconMeta('flame', 120, 14);
+  assert.ok(encoded.length <= 32);
+  assert.equal(encoded, 'flame|d120|g14');
+
+  const parsed = parseHabitScheduleMeta({
+    icon: encoded,
+    reminderMinutes: 1020,
+  });
+  assert.equal(parsed.baseIcon, 'flame');
+  assert.equal(parsed.reminderMinutes, 1020);
+  assert.equal(parsed.durationMinutes, 120);
+  assert.equal(parsed.goalDays, 14);
+  assert.equal(formatHabitDurationLabel(parsed.durationMinutes), '2h');
+});
+
+test('splitTodayHabitsForTimeline separates timed habits onto timeline and untimed into strip with goal progress', () => {
+  const habits: Habit[] = [
+    {
+      id: 'h-sing',
+      title: 'Practice singing',
+      category: 'CREATIVE',
+      icon: encodeHabitIconMeta('flame', 120, 14),
+      targetPerDay: 1,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      reminderMinutes: 1020, // 5:00 PM
+      isActive: true,
+      sortOrder: 0,
+    },
+    {
+      id: 'h-water',
+      title: 'Drink 2L water',
+      category: 'HEALTH',
+      icon: encodeHabitIconMeta('droplets', null, 30),
+      targetPerDay: 1,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      reminderMinutes: null,
+      isActive: true,
+      sortOrder: 1,
+    },
+  ];
+
+  const logs: HabitLog[] = [
+    { id: 'l1', habitId: 'h-sing', routineId: null, localDate: '2026-11-28', completedCount: 1, completedAt: '' },
+    { id: 'l2', habitId: 'h-sing', routineId: null, localDate: '2026-11-29', completedCount: 1, completedAt: '' },
+  ];
+
+  const split = splitTodayHabitsForTimeline(habits, logs, '2026-11-29');
+  assert.equal(split.timedHabits.length, 1);
+  assert.equal(split.untimedHabits.length, 1);
+  assert.equal(split.timedHabits[0].habit.title, 'Practice singing');
+  assert.equal(split.timedHabits[0].startMinutes, 1020);
+  assert.equal(split.timedHabits[0].durationMinutes, 120);
+  assert.equal(split.timedHabits[0].goalProgress.completedInWindow, 2);
+  assert.equal(split.timedHabits[0].goalProgress.goalDays, 14);
+  assert.equal(split.timedHabits[0].goalProgress.dayNumber, 2);
+  assert.equal(split.untimedHabits[0].habit.title, 'Drink 2L water');
+
+  const progress = computeHabitGoalProgress(habits[0], logs, '2026-11-29');
+  assert.equal(progress.completedInWindow, 2);
+  assert.equal(progress.goalDays, 14);
+});
+

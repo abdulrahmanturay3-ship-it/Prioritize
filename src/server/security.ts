@@ -122,7 +122,7 @@ export function createCorsMiddleware(allowedOrigins: Set<string>): express.Reque
 }
 
 /**
- * Helmet security headers tailored for Prioritize 2.0 (Firebase Auth popups, Google Fonts, Stripe, WSS).
+ * Helmet security headers tailored for Prioritize (Firebase Auth popups, Google Fonts, Stripe, WSS).
  */
 export function createHelmetMiddleware(isProduction: boolean): express.RequestHandler {
   return helmet({
@@ -135,6 +135,8 @@ export function createHelmetMiddleware(isProduction: boolean): express.RequestHa
           'https://apis.google.com',
           'https://js.stripe.com',
           'https://www.gstatic.com',
+          'https://www.google.com',
+          'https://*.firebaseapp.com',
         ],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
@@ -147,6 +149,7 @@ export function createHelmetMiddleware(isProduction: boolean): express.RequestHa
           'https://securetoken.googleapis.com',
           'https://*.googleapis.com',
           'https://*.firebaseio.com',
+          'https://*.firebaseapp.com',
           'https://api.stripe.com',
           'https://fonts.googleapis.com',
           'https://fonts.gstatic.com',
@@ -155,6 +158,7 @@ export function createHelmetMiddleware(isProduction: boolean): express.RequestHa
           "'self'",
           'https://*.firebaseapp.com',
           'https://accounts.google.com',
+          'https://www.google.com',
           'https://checkout.stripe.com',
           'https://billing.stripe.com',
         ],
@@ -162,7 +166,16 @@ export function createHelmetMiddleware(isProduction: boolean): express.RequestHa
         manifestSrc: ["'self'"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
-        frameAncestors: isProduction ? ["'none'"] : ["'self'", 'https://aistudio.google.com'],
+        frameAncestors:
+          isProduction && process.env.APP_URL && !process.env.APP_URL.includes('.run.app')
+            ? ["'none'"]
+            : [
+                "'self'",
+                'https://aistudio.google.com',
+                'https://*.aistudio.google.com',
+                'https://*.googleusercontent.com',
+                'https://*.usercontent.goog',
+              ],
         upgradeInsecureRequests: isProduction ? [] : null,
       },
     },
@@ -177,7 +190,10 @@ export function createHelmetMiddleware(isProduction: boolean): express.RequestHa
     crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
     crossOriginEmbedderPolicy: false,
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
-    xFrameOptions: isProduction ? { action: 'deny' } : false,
+    xFrameOptions:
+      isProduction && process.env.APP_URL && !process.env.APP_URL.includes('.run.app')
+        ? { action: 'deny' }
+        : false,
   });
 }
 
@@ -185,7 +201,7 @@ export function createPermissionsPolicyMiddleware(): express.RequestHandler {
   return (_req, res, next) => {
     res.setHeader(
       'Permissions-Policy',
-      'camera=(), geolocation=(), payment=(), usb=(), interest-cohort=(), microphone=(self)'
+      'camera=(), geolocation=(), payment=(self), usb=(), interest-cohort=(), microphone=(self)'
     );
     next();
   };

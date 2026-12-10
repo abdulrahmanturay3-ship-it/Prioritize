@@ -51,11 +51,12 @@ import {
   findConflictingRoutineOrEvent,
 } from '../domain/routineEngine.ts';
 import {
-  dateKeyToDayStartMs,
-  formatLocalDateKey,
+  formatDateKeyInTimezone,
   formatTimeShort,
+  formatTimeShortInTimezone,
   hasTimeOverlap,
   scheduleTasksEDF,
+  zonedDateKeyToDayStartMs,
 } from '../domain/scheduler.ts';
 
 function wrapDbError(context: string, error: unknown): never {
@@ -112,6 +113,8 @@ function mapUserRow(row: typeof users.$inferSelect): UserSettings {
     uid: row.uid,
     email: row.email,
     displayName: row.displayName,
+    bio: row.bio || '',
+    avatarUrl: row.avatarUrl || '',
     careerTitle: row.careerTitle || undefined,
     hobbies: Array.isArray(row.hobbies) ? row.hobbies : [],
     likes: Array.isArray(row.likes) ? row.likes : [],
@@ -503,12 +506,22 @@ export async function saveOnboardingBlueprintInDb(
       preferredStartTime?: string;
     }>;
     dateKey: string;
+    nowMs?: number;
   }
 ) {
   try {
     await getOrBootstrapUser(uid, email, payload.displayName, payload.ianaTimezone);
 
-    const dayStartMs = dateKeyToDayStartMs(payload.dateKey);
+    // Anchor server blueprint scheduling at the user's real live clock (never hardcoded 9:00 AM UTC!)
+    // so mid-day and evening onboarding always places tasks ahead of NOW in the user's timezone.
+    const serverNowMs = Date.now();
+    const effectiveNowMs =
+      typeof payload.nowMs === 'number' &&
+      Number.isFinite(payload.nowMs) &&
+      Math.abs(payload.nowMs - serverNowMs) < 24 * 60 * 60_000
+        ? payload.nowMs
+        : serverNowMs;
+
     const { workspace } = buildDayBlueprintFromOnboarding(
       {
         displayName: payload.displayName,
@@ -540,8 +553,9 @@ export async function saveOnboardingBlueprintInDb(
           ...t,
         })),
       },
-      dayStartMs + payload.workStartMinutes * 60_000,
-      { uid, email }
+      effectiveNowMs,
+      { uid, email },
+      { useUserTimezone: true }
     );
 
     await db.transaction(async (tx) => {
@@ -888,7 +902,7 @@ export async function completeOnboardingInDb(
     const user = mapUserRow(userRow);
     const tz = payload.ianaTimezone || user.ianaTimezone || 'UTC';
     const nowMs = Date.now();
-    const todayKey = formatLocalDateKey(nowMs);
+    const todayKey = formatDateKeyInTimezone(nowMs, tz);
 
     await db.transaction(async (tx) => {
       await tx
@@ -961,6 +975,7 @@ export async function completeOnboardingInDb(
               subtasks: [],
             },
           ],
+          timezone: tz,
         });
 
         if (edf.placedBlocks[0]) {
@@ -981,7 +996,7 @@ export async function completeOnboardingInDb(
           startAt,
           endAt,
           originIanaTz: tz,
-          localWallStart: formatTimeShort(startAt.getTime()),
+          localWallStart: formatTimeShortInTimezone(startAt.getTime(), tz),
           status: 'SCHEDULED',
           isLocked: payload.isFixedTime,
           scheduleVersion: user.scheduleVersion,
@@ -1098,7 +1113,9 @@ export async function createTaskInDb(
 
       if (input.scheduleNow) {
         const nowMs = Date.now();
-        const dateKey = input.scheduledDateKey || input.dateKey || formatLocalDateKey(nowMs);
+        const userTz = user.ianaTimezone || 'UTC';
+        const dateKey =
+          input.scheduledDateKey || input.dateKey || formatDateKeyInTimezone(nowMs, userTz);
         const [evRows, blkRows, routineRows] = await Promise.all([
           tx.select().from(events).where(eq(events.ownerUid, uid)),
           tx.select().from(scheduleBlocks).where(eq(scheduleBlocks.ownerUid, uid)),
@@ -1120,15 +1137,16 @@ export async function createTaskInDb(
           mappedEvents,
           mappedRoutines,
           dateKey,
-          user.ianaTimezone
+          userTz,
+          true
         );
         const activeBlocks = blkRows.filter(
           (b) => b.status === 'SCHEDULED' || b.status === 'IN_PROGRESS'
         );
 
-        // 1. Honor explicit preferredStartTime (HH:MM) when provided and conflict-free
+        // 1. Honor explicit preferredStartTime (HH:MM) in the user's real IANA timezone
         if (input.preferredStartTime && /^\d{2}:\d{2}$/.test(input.preferredStartTime)) {
-          const dayStartMs = dateKeyToDayStartMs(dateKey);
+          const dayStartMs = zonedDateKeyToDayStartMs(dateKey, userTz);
           const startMins = parseHHMMToMinutes(input.preferredStartTime);
           const startMs = dayStartMs + startMins * 60_000;
           const endMs = startMs + input.estimateMinutes * 60_000;
@@ -1138,7 +1156,9 @@ export async function createTaskInDb(
             endMs,
             mappedEvents,
             mappedRoutines,
-            dateKey
+            dateKey,
+            userTz,
+            true
           );
           const blockConflict = activeBlocks.find((b) =>
             hasTimeOverlap(startMs, endMs, b.startAt.getTime(), b.endAt.getTime())
@@ -1152,8 +1172,8 @@ export async function createTaskInDb(
                 taskId: task.id,
                 startAt: new Date(startMs),
                 endAt: new Date(endMs),
-                originIanaTz: user.ianaTimezone,
-                localWallStart: formatTimeShort(startMs),
+                originIanaTz: userTz,
+                localWallStart: formatTimeShortInTimezone(startMs, userTz),
                 status: 'SCHEDULED',
                 isLocked: false,
                 scheduleVersion: user.scheduleVersion,
@@ -1168,7 +1188,7 @@ export async function createTaskInDb(
               isActive: true,
             });
             placed = true;
-            scheduledStartLabel = formatTimeShort(startMs);
+            scheduledStartLabel = formatTimeShortInTimezone(startMs, userTz);
           } else if (routineConflict) {
             conflictNote = `Avoided conflict with "${routineConflict.title}"`;
           }
@@ -1176,18 +1196,19 @@ export async function createTaskInDb(
 
         // 2. Auto-place into the nearest open conflict-free slot respecting daily essentials & routines
         if (!placed) {
-          const dayStartMs = dateKeyToDayStartMs(dateKey);
-          const todayDateKey = formatLocalDateKey(nowMs);
+          const dayStartMs = zonedDateKeyToDayStartMs(dateKey, userTz);
+          const todayDateKey = formatDateKeyInTimezone(nowMs, userTz);
           const anchorNowMs =
             dateKey === todayDateKey
               ? nowMs
               : dayStartMs + user.workStartMinutes * 60_000;
 
-          // Allow evening scheduling up to sleepMinutes when booking after standard workEndMinutes
-          const effectiveEndMinutes = Math.max(
-            user.workEndMinutes,
-            user.sleepMinutes && user.sleepMinutes > user.workStartMinutes ? user.sleepMinutes : 1380
-          );
+          // Allow evening & post-midnight scheduling up to sleepMinutes when booking after standard workEndMinutes
+          const rawWake = user.wakeMinutes ?? 420;
+          const rawSleep = user.sleepMinutes ?? 1380;
+          const sleepCutoff =
+            rawSleep <= rawWake ? Math.min(1800, rawSleep + 1440) : rawSleep;
+          const effectiveEndMinutes = Math.max(user.workEndMinutes, sleepCutoff);
 
           const edf = scheduleTasksEDF({
             dateKey,
@@ -1227,6 +1248,7 @@ export async function createTaskInDb(
                 subtasks: [],
               },
             ],
+            timezone: userTz,
           });
 
           for (const b of edf.placedBlocks) {
@@ -1237,8 +1259,8 @@ export async function createTaskInDb(
                 taskId: task.id,
                 startAt: new Date(b.startAt),
                 endAt: new Date(b.endAt),
-                originIanaTz: user.ianaTimezone,
-                localWallStart: formatTimeShort(b.startAt),
+                originIanaTz: userTz,
+                localWallStart: formatTimeShortInTimezone(b.startAt, userTz),
                 status: 'SCHEDULED',
                 isLocked: false,
                 scheduleVersion: user.scheduleVersion,
@@ -1254,7 +1276,7 @@ export async function createTaskInDb(
             });
             placed = true;
             if (!scheduledStartLabel) {
-              scheduledStartLabel = formatTimeShort(b.startAt);
+              scheduledStartLabel = formatTimeShortInTimezone(b.startAt, userTz);
             }
           }
         }
@@ -1355,6 +1377,88 @@ export async function createEventInDb(
     return result;
   } catch (error) {
     wrapDbError('createEventInDb', error);
+  }
+}
+
+export async function updateEventInDb(
+  uid: string,
+  eventId: string,
+  input: {
+    title?: string;
+    category?: FixedEvent['category'];
+    startAt?: string;
+    endAt?: string;
+    originIanaTz?: string;
+    localWallStart?: string;
+  }
+) {
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(events)
+        .where(and(eq(events.id, eventId), eq(events.ownerUid, uid)));
+
+      if (!existing) {
+        return { error: 'Event not found', status: 404 as const };
+      }
+
+      const startMs = input.startAt
+        ? new Date(input.startAt).getTime()
+        : existing.startAt.getTime();
+      const endMs = input.endAt
+        ? new Date(input.endAt).getTime()
+        : existing.endAt.getTime();
+
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+        return { error: 'End time must be after start time', status: 400 as const };
+      }
+
+      const otherEvents = await tx
+        .select()
+        .from(events)
+        .where(eq(events.ownerUid, uid));
+
+      const fixedConflict = otherEvents.find(
+        (e) =>
+          e.id !== eventId &&
+          hasTimeOverlap(startMs, endMs, e.startAt.getTime(), e.endAt.getTime())
+      );
+      if (fixedConflict) {
+        return {
+          error: `Conflicts with locked fixed event "${fixedConflict.title}"`,
+          conflictingEventId: fixedConflict.id,
+          status: 409 as const,
+        };
+      }
+
+      const [updated] = await tx
+        .update(events)
+        .set({
+          title: input.title ?? existing.title,
+          category: input.category ?? existing.category,
+          startAt: new Date(startMs),
+          endAt: new Date(endMs),
+          originIanaTz: input.originIanaTz ?? existing.originIanaTz,
+          localWallStart: input.localWallStart ?? formatTimeShort(startMs),
+        })
+        .where(and(eq(events.id, eventId), eq(events.ownerUid, uid)))
+        .returning();
+
+      await tx
+        .update(timeAllocations)
+        .set({
+          startAt: new Date(startMs),
+          endAt: new Date(endMs),
+        })
+        .where(and(eq(timeAllocations.eventId, eventId), eq(timeAllocations.ownerUid, uid)));
+
+      return { data: { event: updated }, status: 200 as const };
+    });
+
+    return result;
+  } catch (error) {
+    wrapDbError('updateEventInDb', error);
   }
 }
 
@@ -2146,6 +2250,26 @@ export async function createFeedbackReportInDb(
     return { id: row.id };
   } catch (error) {
     wrapDbError('createFeedbackReportInDb', error);
+  }
+}
+
+export async function createPublicEarlyAccessSignupInDb(
+  email: string,
+  platform: 'android' | 'ios' | 'web'
+): Promise<{ id: string }> {
+  try {
+    const [row] = await db
+      .insert(feedbackReports)
+      .values({
+        ownerUid: null,
+        category: 'WAITLIST',
+        message: `${email.trim().toLowerCase()} [${platform}]`,
+        screen: 'website',
+      })
+      .returning({ id: feedbackReports.id });
+    return { id: row.id };
+  } catch (error) {
+    wrapDbError('createPublicEarlyAccessSignupInDb', error);
   }
 }
 

@@ -1,62 +1,71 @@
-import React, { useMemo, useState } from 'react';
-import { AnimatePresence, Reorder, motion } from 'motion/react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
-  ArrowDown,
   ArrowLeft,
   ArrowRight,
-  ArrowUp,
-  Bell,
-  Briefcase,
-  CalendarDays,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Coffee,
-  Dumbbell,
-  GraduationCap,
-  GripVertical,
-  Heart,
-  Home,
-  Laptop,
+  Footprints,
   Moon,
-  Palette,
+  Pencil,
   Plus,
-  Rocket,
-  ShieldCheck,
   Sparkles,
   Sun,
+  Sunrise,
   Trash2,
   Utensils,
 } from 'lucide-react';
 import { BrandMark } from '../BrandMark';
-import { SleepDayNightSlider } from '../SleepDayNightSlider';
-import { BottomSheet } from '../primitives/BottomSheet';
-import { TimePicker12h } from '../primitives/TimePicker12h';
+import { CharlieBlue, type CharlieMood } from '../CharlieBlue';
+import { OnboardingDesktopPreview } from './OnboardingDesktopPreview';
 import {
-  PERSONA_PRESETS,
-  buildPersonalEssentialAnchors,
+  OnboardingConfettiBurst,
+  OnboardingSaveProgressModal,
+} from './OnboardingCelebrationParts';
+import {
+  buildHumanBoundaryAnchors,
+  computeOnboardingPreviewTimeline,
+  computeSleepAndWakeMetrics,
   createInitialOnboardingDraft,
+  deriveWorkWindowForWakeSleep,
   formatMinutesTo12h,
   formatMinutesToHHMM,
   parseHHMMToMinutes,
+  rebalanceHumanBoundaryAnchorsForWakeSleep,
+  updateAnchorStartTime,
 } from '../../domain/blueprint';
 import {
-  applyMiddleAnchorsOrder,
-  moveMiddleAnchorById,
-  partitionAnchors,
-} from '../../domain/timelineHelpers';
+  HEAVIEST_LOAD_OPTIONS,
+  MAX_HEAVY_LOAD_PICKS,
+  deriveOnboardingProfileFromLoads,
+  formatMirrorEchoLine,
+  getTailoredStarterOptions,
+  toggleHeavyLoadSelection,
+  type HeavyLoadId,
+  type TailoredStarterOption,
+} from '../../domain/onboardingPersonalization';
 import {
-  HOBBY_CATALOG,
-  buildEmpatheticStarterMessage,
-  loadPersonalIdentityProfile,
-  savePersonalIdentityProfile,
-} from '../../domain/userProfile';
-import { formatDurationHuman, formatLocalDateKey } from '../../domain/scheduler';
-import type { OnboardingDraft, PeakFocus, UserPersona } from '../../domain/types';
-
-import welcomeIllustration from '../../assets/images/onboarding_welcome_hero_1796097770228.webp';
-import rhythmIllustration from '../../assets/images/onboarding_rhythm_horizon_1796097772576.webp';
-import anchorsIllustration from '../../assets/images/onboarding_anchors_life_1796097772706.webp';
-import winsIllustration from '../../assets/images/onboarding_wins_focus_1796097774206.webp';
+  ENERGY_RHYTHM_OPTIONS,
+  ONBOARDING_STEPS,
+  PSYCHOLOGY_STYLE_OPTIONS,
+  addOnboardingTask,
+  applyPsychologyStyleToDraft,
+  detectMatchingEnergyRhythm,
+  extractFirstName,
+  getOnboardingProgressPercent,
+  getOnboardingStepIndex,
+  removeOnboardingTask,
+  updateOnboardingTask,
+  type OnboardingStepId,
+  type PsychologyStyleId,
+} from '../../domain/onboardingSteps';
+import { formatDurationHuman } from '../../domain/scheduler';
+import { EASE_PREMIUM, SPRING_SNAPPY, triggerHaptic } from '../../lib/microInteractions';
+import { playSfx } from '../../lib/appSfx';
+import type { OnboardingAnchorDraft, OnboardingDraft } from '../../domain/types';
 
 interface OnboardingScreenProps {
   initialTimezone: string;
@@ -65,1310 +74,1439 @@ interface OnboardingScreenProps {
   signingIn?: boolean;
   authError?: string | null;
   onSaveWithGoogle: (draft: OnboardingDraft) => Promise<boolean>;
-  onStartLocally: (draft: OnboardingDraft) => void;
+  onSaveWithFacebook?: (draft: OnboardingDraft) => Promise<boolean>;
+  onSaveWithEmailPassword?: (
+    draft: OnboardingDraft,
+    credentials: { displayName?: string; email: string; password: string; mode: 'signup' | 'signin' }
+  ) => Promise<boolean>;
+  onForgotPassword?: (email: string) => Promise<void>;
+  onStartLocally: (draft: OnboardingDraft, options?: { forceLocal?: boolean }) => void;
   onSignInExisting: () => Promise<void>;
+  onOpenExistingSignIn?: () => void;
   onLoadSampleDay: () => Promise<void>;
   onCancelReplay?: () => void;
+  resolvedTheme?: 'light' | 'dark';
+  onToggleTheme?: () => void;
 }
 
-type StepId = 'welcome' | 'about' | 'essentials' | 'tasks';
-
-const STEP_ORDER: StepId[] = ['welcome', 'about', 'essentials', 'tasks'];
-
-const STEP_ILLUSTRATIONS: Record<StepId, { src: string; alt: string }> = {
-  welcome: {
-    src: welcomeIllustration,
-    alt: 'Calm sunlit workspace overlooking rolling lavender hills at sunrise',
-  },
-  about: {
-    src: rhythmIllustration,
-    alt: 'Soft sunrise horizon illustrating your personal energy rhythm',
-  },
-  essentials: {
-    src: anchorsIllustration,
-    alt: 'Warm everyday anchors for meals, workouts, and evening rest',
-  },
-  tasks: {
-    src: winsIllustration,
-    alt: 'Quiet sunlit desk with open planner and warm lamp for focused tasks',
-  },
-};
-
-const FIELD_OPTIONS: Array<{
-  id: UserPersona;
-  label: string;
-  hint: string;
-  Icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'WORKER', label: '9 to 5 Work', hint: 'Meetings & daily work', Icon: Briefcase },
-  { id: 'STUDENT', label: 'Student', hint: 'Classes & study blocks', Icon: GraduationCap },
-  { id: 'FREELANCER', label: 'Freelancer', hint: 'Client projects & flow', Icon: Laptop },
-  { id: 'FOUNDER', label: 'Founder', hint: 'Products & team goals', Icon: Rocket },
-  { id: 'ARTIST', label: 'Creative', hint: 'Studio & maker time', Icon: Palette },
-  { id: 'CUSTOM', label: 'Personal', hint: 'Home, errands & life', Icon: Home },
-];
-
-const PERSONALITY_OPTIONS: Array<{
-  id: PeakFocus;
-  label: string;
-  hint: string;
-  wakeMinutes: number;
-  sleepMinutes: number;
-}> = [
-  {
-    id: 'MORNING',
-    label: 'Early Bird',
-    hint: 'Sharpest in the morning',
-    wakeMinutes: 420,
-    sleepMinutes: 1350,
-  },
-  {
-    id: 'MIDDAY',
-    label: 'Steady Daytime',
-    hint: 'Best from 9 AM to 5 PM',
-    wakeMinutes: 450,
-    sleepMinutes: 1380,
-  },
-  {
-    id: 'EVENING',
-    label: 'Night Owl',
-    hint: 'Stronger afternoon & evening',
-    wakeMinutes: 510,
-    sleepMinutes: 1425,
-  },
-];
-
-const DURATION_CHOICES = [15, 30, 60, 120];
-
-function getAnchorIcon(id: string) {
-  if (id.includes('wake')) return Sun;
-  if (id.includes('breakfast')) return Coffee;
-  if (id.includes('workout')) return Dumbbell;
-  if (id.includes('lunch') || id.includes('dinner')) return Utensils;
-  return Moon;
+function BoundaryIcon({ anchor }: { anchor: OnboardingAnchorDraft }) {
+  const lower = anchor.title.toLowerCase();
+  if (lower.includes('tea') || lower.includes('coffee')) {
+    return <Coffee className="w-3.5 h-3.5 shrink-0" />;
+  }
+  if (lower.includes('walk')) {
+    return <Footprints className="w-3.5 h-3.5 shrink-0" />;
+  }
+  return <Utensils className="w-3.5 h-3.5 shrink-0" />;
 }
 
-function getShortAnchorLabel(id: string, fallback: string): string {
-  if (id.includes('wake')) return 'Wake up';
-  if (id.includes('breakfast')) return 'Breakfast';
-  if (id.includes('workout')) return 'Workout';
-  if (id.includes('lunch')) return 'Lunch';
-  if (id.includes('dinner')) return 'Supper';
-  if (id.includes('sleep')) return 'Bedtime';
-  return fallback;
+function EnergyIcon({ id }: { id: 'morning' | 'daytime' | 'night' }) {
+  if (id === 'morning') return <Sunrise className="w-4 h-4 shrink-0" />;
+  if (id === 'night') return <Moon className="w-4 h-4 shrink-0" />;
+  return <Sun className="w-4 h-4 shrink-0" />;
 }
 
-function addDaysToKey(dateKey: string, delta: number): string {
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(y, m - 1, d + delta);
-  return formatLocalDateKey(dt.getTime());
-}
-
-function buildInitialDraft(initialTimezone: string, initialDisplayName?: string): OnboardingDraft {
-  const base = createInitialOnboardingDraft(initialTimezone);
-  const wakeMinutes = 420; // 7:00 AM
-  const sleepMinutes = 1380; // 11:00 PM
-  return {
-    ...base,
-    displayName: initialDisplayName?.trim() || '',
-    persona: 'WORKER',
-    peakFocus: 'MORNING',
-    wakeMinutes,
-    sleepMinutes,
-    workStartMinutes: 480, // 8:00 AM
-    workEndMinutes: 1260, // 9:00 PM
-    anchors: buildPersonalEssentialAnchors(wakeMinutes, sleepMinutes, 'MORNING'),
-    // User-first: start clean so the user adds what is already on their mind (or taps suggestions)
-    tasks: [],
-  };
-}
+/**
+ * Duolingo-style Charlie Blue guide header:
+ * Charlie sits gently beside a single crisp speech bubble on every step.
+ */
+const CharlieGuideHeader: React.FC<{
+  mood: CharlieMood;
+  message: string;
+  testId?: string;
+}> = ({ mood, message, testId }) => (
+  <div className="flex items-center gap-3.5">
+    <div className="shrink-0">
+      <CharlieBlue
+        size={56}
+        mood={mood}
+        ariaLabel="Charlie Blue onboarding guide"
+      />
+    </div>
+    <div
+      data-testid={testId}
+      className="relative flex-1 rounded-2xl rounded-tl-md bg-[#F5F3FF] dark:bg-[#1B1E3B] border border-[#E4DFFA] dark:border-[#2F3462] px-4 py-3 text-[13.5px] sm:text-[14.5px] font-bold text-[#1F1E3A] dark:text-[#EEF0FF] leading-snug"
+    >
+      {message}
+    </div>
+  </div>
+);
 
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   initialTimezone,
-  initialDisplayName,
+  initialDisplayName = '',
   isSignedIn,
   signingIn = false,
-  authError,
+  authError = null,
   onSaveWithGoogle,
+  onSaveWithFacebook,
+  onSaveWithEmailPassword,
+  onForgotPassword,
   onStartLocally,
   onSignInExisting,
+  onOpenExistingSignIn,
   onCancelReplay,
+  resolvedTheme = 'light',
+  onToggleTheme,
 }) => {
-  const todayKey = useMemo(() => formatLocalDateKey(Date.now()), []);
-  const tomorrowKey = useMemo(() => addDaysToKey(todayKey, 1), [todayKey]);
+  const [step, setStep] = useState<OnboardingStepId>('welcome');
+  const [selectedLoads, setSelectedLoads] = useState<HeavyLoadId[]>([]);
+  const [psychologyStyle, setPsychologyStyle] = useState<PsychologyStyleId>('gentle_pace');
+  const [editedAnchorIds, setEditedAnchorIds] = useState<Set<string>>(() => new Set());
+  const [showCustomTimes, setShowCustomTimes] = useState(false);
+  const [showSaveModal, setShowSaveModal] = useState(false);
 
-  const [stepIndex, setStepIndex] = useState(0);
-  const [draft, setDraft] = useState<OnboardingDraft>(() =>
-    buildInitialDraft(initialTimezone, initialDisplayName)
-  );
-  const [selectedHobbies, setSelectedHobbies] = useState<string[]>(() => {
-    const existing = loadPersonalIdentityProfile();
-    return existing.hobbies;
+  const [draft, setDraft] = useState<OnboardingDraft>(() => {
+    const base = createInitialOnboardingDraft(initialTimezone);
+    const defaultRhythm = ENERGY_RHYTHM_OPTIONS[1]; // Regular daytime: 7:30 AM – 10:30 PM
+    const workWindow = deriveWorkWindowForWakeSleep(
+      defaultRhythm.wakeMinutes,
+      defaultRhythm.sleepMinutes
+    );
+    const initialCleanName = extractFirstName(initialDisplayName);
+    return applyPsychologyStyleToDraft(
+      {
+        ...base,
+        displayName: initialCleanName,
+        wakeMinutes: defaultRhythm.wakeMinutes,
+        sleepMinutes: defaultRhythm.sleepMinutes,
+        workStartMinutes: workWindow.workStartMinutes,
+        workEndMinutes: workWindow.workEndMinutes,
+        peakFocus: defaultRhythm.peakFocus,
+        anchors: buildHumanBoundaryAnchors(defaultRhythm.wakeMinutes, defaultRhythm.sleepMinutes),
+        tasks: [], // Always start genuinely empty — never inject ghost tasks!
+      },
+      'gentle_pace'
+    );
   });
 
-  // Track which anchor IDs had their times manually customized by the user so moving wake/sleep never overwrites them
-  const [customAnchorIds, setCustomAnchorIds] = useState<Set<string>>(() => new Set());
-
-  // User-first starter task composer state (with Date + Time + Duration)
+  // Step 4 & 5 user-owned task add / edit state
   const [customTitle, setCustomTitle] = useState('');
-  const [customDateKey, setCustomDateKey] = useState(todayKey);
-  const [customStartTime, setCustomStartTime] = useState('09:00');
-  const [customDuration, setCustomDuration] = useState(60);
+  const [customDuration, setCustomDuration] = useState<number>(45);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTitleValue, setEditTitleValue] = useState('');
+  const [editDurationValue, setEditDurationValue] = useState<number>(45);
 
-  // Deferred "Sign in to save changes" modal (appears ONLY after user interacts & taps Save)
-  const [saveGateOpen, setSaveGateOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  // Trigger celebratory feedback once when entering the final step
+  useEffect(() => {
+    if (step === 'celebrate') {
+      triggerHaptic('success');
+      playSfx('complete');
+    }
+  }, [step]);
 
-  const step = STEP_ORDER[stepIndex];
-  const heroArt = STEP_ILLUSTRATIONS[step];
-  const activePreset = PERSONA_PRESETS[draft.persona] ?? PERSONA_PRESETS.WORKER;
-
-  const rebuildAnchorsPreservingCustom = (
-    prevAnchors: OnboardingDraft['anchors'],
-    wakeMinutes: number,
-    sleepMinutes: number,
-    peakFocus: PeakFocus
-  ) => {
-    const freshMap = new Map(
-      buildPersonalEssentialAnchors(wakeMinutes, sleepMinutes, peakFocus).map((a) => [a.id, a])
-    );
-    // Preserve the user's chosen order across prevAnchors
-    return prevAnchors.map((existing) => {
-      const fresh = freshMap.get(existing.id);
-      if (!fresh || customAnchorIds.has(existing.id)) {
-        return { ...existing };
+  // Wire Escape key cleanly: close save modal -> cancel inline edit -> step back
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showSaveModal) {
+        setShowSaveModal(false);
+        return;
       }
-      return { ...fresh, enabled: existing.enabled };
+      if (editingTaskId) {
+        setEditingTaskId(null);
+        return;
+      }
+      const idx = getOnboardingStepIndex(step);
+      if (idx > 0) {
+        triggerHaptic('tap');
+        setStep(ONBOARDING_STEPS[idx - 1]);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showSaveModal, editingTaskId, step]);
+
+  const activeStepIdx = getOnboardingStepIndex(step);
+  const progressPercent = getOnboardingProgressPercent(step);
+  const firstName = useMemo(() => extractFirstName(draft.displayName), [draft.displayName]);
+
+  const mirrorEchoLine = useMemo(
+    () => formatMirrorEchoLine(selectedLoads, firstName),
+    [selectedLoads, firstName]
+  );
+
+  const tailoredStarters = useMemo(
+    () => getTailoredStarterOptions(selectedLoads).slice(0, 3),
+    [selectedLoads]
+  );
+
+  const rhythmMetrics = useMemo(
+    () => computeSleepAndWakeMetrics(draft.wakeMinutes, draft.sleepMinutes),
+    [draft.wakeMinutes, draft.sleepMinutes]
+  );
+  const activeEnergyId = useMemo(
+    () => detectMatchingEnergyRhythm(draft.wakeMinutes, draft.sleepMinutes),
+    [draft.wakeMinutes, draft.sleepMinutes]
+  );
+  const sleepsPastMidnight = draft.sleepMinutes <= draft.wakeMinutes;
+
+  const fuelAnchors = useMemo(
+    () => draft.anchors.filter((a) => a.category !== 'MEETING'),
+    [draft.anchors]
+  );
+  const activeBoundaryCount = useMemo(
+    () => fuelAnchors.filter((a) => a.enabled).length,
+    [fuelAnchors]
+  );
+
+  // Chronological preview built STRICTLY from what the user actually selected, anchored to live clock NOW (never hardcoded 9:00 AM!)
+  const previewTimelineItems = useMemo(
+    () => computeOnboardingPreviewTimeline(draft, Date.now()),
+    [draft]
+  );
+
+  const handleToggleLoad = (id: HeavyLoadId) => {
+    triggerHaptic('select');
+    playSfx('click');
+    setSelectedLoads((prev) => {
+      const next = toggleHeavyLoadSelection(prev, id, MAX_HEAVY_LOAD_PICKS);
+      const derived = deriveOnboardingProfileFromLoads(next);
+      setDraft((d) => ({
+        ...d,
+        persona: derived.persona,
+      }));
+      return next;
     });
   };
 
-  const handleSelectField = (persona: UserPersona) => {
+  const applyWakeSleepUpdate = (
+    nextWake: number,
+    nextSleep: number,
+    nextPeak?: OnboardingDraft['peakFocus']
+  ) => {
+    const workWindow = deriveWorkWindowForWakeSleep(nextWake, nextSleep);
     setDraft((prev) => ({
       ...prev,
-      persona,
-    }));
-  };
-
-  const handleSelectPersonality = (peakFocus: PeakFocus) => {
-    const opt = PERSONALITY_OPTIONS.find((p) => p.id === peakFocus) ?? PERSONALITY_OPTIONS[0];
-    setDraft((prev) => ({
-      ...prev,
-      peakFocus,
-      wakeMinutes: opt.wakeMinutes,
-      sleepMinutes: opt.sleepMinutes,
-      workStartMinutes: Math.max(480, opt.wakeMinutes + 60),
-      anchors: rebuildAnchorsPreservingCustom(
+      wakeMinutes: nextWake,
+      sleepMinutes: nextSleep,
+      workStartMinutes: workWindow.workStartMinutes,
+      workEndMinutes: workWindow.workEndMinutes,
+      peakFocus: nextPeak ?? prev.peakFocus,
+      anchors: rebalanceHumanBoundaryAnchorsForWakeSleep(
         prev.anchors,
-        opt.wakeMinutes,
-        opt.sleepMinutes,
-        peakFocus
+        nextWake,
+        nextSleep,
+        editedAnchorIds
       ),
     }));
   };
 
-  const handleChangeWake = (wakeMinutes: number) => {
+  const toggleFuelAnchor = (anchorId: string) => {
+    triggerHaptic('select');
+    playSfx('click');
     setDraft((prev) => ({
       ...prev,
-      wakeMinutes,
-      workStartMinutes: Math.max(480, Math.min(720, wakeMinutes + 60)),
-      anchors: rebuildAnchorsPreservingCustom(
-        prev.anchors,
-        wakeMinutes,
-        prev.sleepMinutes,
-        prev.peakFocus
+      anchors: prev.anchors.map((a) =>
+        a.id === anchorId ? { ...a, enabled: !a.enabled } : a
       ),
     }));
   };
 
-  const handleChangeSleep = (sleepMinutes: number) => {
-    setDraft((prev) => ({
-      ...prev,
-      sleepMinutes,
-      anchors: rebuildAnchorsPreservingCustom(
-        prev.anchors,
-        prev.wakeMinutes,
-        sleepMinutes,
-        prev.peakFocus
-      ),
-    }));
-  };
-
-  const handleToggleAnchor = (anchorId: string) => {
-    setDraft((prev) => ({
-      ...prev,
-      anchors: prev.anchors.map((a) => (a.id === anchorId ? { ...a, enabled: !a.enabled } : a)),
-    }));
-  };
-
-  const handleChangeAnchorStartTime = (anchorId: string, newStartHHMM: string) => {
-    if (!/^\d{2}:\d{2}$/.test(newStartHHMM)) return;
-    setCustomAnchorIds((prev) => {
+  const handleBoundaryTimeChange = (anchorId: string, nextStartHHMM: string) => {
+    if (!nextStartHHMM) return;
+    setEditedAnchorIds((prev) => {
       const next = new Set(prev);
       next.add(anchorId);
       return next;
     });
-    const startMin = parseHHMMToMinutes(newStartHHMM);
     setDraft((prev) => ({
       ...prev,
-      wakeMinutes: anchorId.includes('wake') ? startMin : prev.wakeMinutes,
-      sleepMinutes: anchorId.includes('sleep') ? startMin : prev.sleepMinutes,
-      anchors: prev.anchors.map((a) => {
-        if (a.id !== anchorId) return a;
-        const oldDuration = Math.max(
-          20,
-          Math.min(120, parseHHMMToMinutes(a.endTime) - parseHHMMToMinutes(a.startTime) || 30)
-        );
-        const endMin = Math.min(1435, startMin + oldDuration);
-        return {
-          ...a,
-          enabled: true,
-          startTime: newStartHHMM,
-          endTime: formatMinutesToHHMM(endMin),
-        };
-      }),
+      anchors: prev.anchors.map((a) =>
+        a.id === anchorId ? updateAnchorStartTime(a, nextStartHHMM) : a
+      ),
     }));
   };
 
-  const handleReorderMiddleAnchors = (newMiddleOrder: OnboardingDraft['anchors']) => {
-    setCustomAnchorIds((prev) => {
-      const next = new Set(prev);
-      for (const a of newMiddleOrder) next.add(a.id);
-      return next;
-    });
-    setDraft((prev) => ({
-      ...prev,
-      anchors: applyMiddleAnchorsOrder(prev.anchors, newMiddleOrder, { swapTimeSlots: true }),
-    }));
-  };
-
-  const handleMoveAnchor = (anchorId: string, direction: 'up' | 'down') => {
-    setCustomAnchorIds((prev) => {
-      const next = new Set(prev);
-      for (const a of draft.anchors) {
-        if (!a.id.includes('wake') && !a.id.includes('sleep')) next.add(a.id);
-      }
-      return next;
-    });
-    setDraft((prev) => ({
-      ...prev,
-      anchors: moveMiddleAnchorById(prev.anchors, anchorId, direction, { swapTimeSlots: true }),
-    }));
-  };
-
-  const handleToggleHobby = (hobby: string) => {
-    setSelectedHobbies((prev) =>
-      prev.includes(hobby) ? prev.filter((h) => h !== hobby) : [...prev, hobby].slice(0, 6)
-    );
-  };
-
-  const handleAddCustomTask = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = customTitle.trim();
-    if (!clean) return;
-    setDraft((prev) => ({
-      ...prev,
-      tasks: [
-        ...prev.tasks,
-        {
-          id: `custom-${Date.now()}`,
-          title: clean,
-          estimateMinutes: customDuration,
-          priority: prev.tasks.length === 0 ? 'HIGH' : 'MEDIUM',
-          scheduledDateKey: customDateKey,
-          preferredStartTime: customStartTime || undefined,
-        },
-      ],
-    }));
-    setCustomTitle('');
-  };
-
-  const handleToggleIdea = (idea: {
-    title: string;
-    estimateMinutes: number;
-    priority: 'HIGH' | 'MEDIUM';
-  }) => {
+  const toggleStarterIdea = (starter: TailoredStarterOption) => {
+    triggerHaptic('select');
+    playSfx('click');
     setDraft((prev) => {
-      const exists = prev.tasks.some(
-        (t) => t.title.toLowerCase() === idea.title.toLowerCase()
+      const existing = prev.tasks.find(
+        (t) => t.title.toLowerCase() === starter.title.toLowerCase()
       );
-      if (exists) {
+      if (existing) {
         return {
           ...prev,
-          tasks: prev.tasks.filter((t) => t.title.toLowerCase() !== idea.title.toLowerCase()),
+          tasks: removeOnboardingTask(prev.tasks, existing.id),
         };
       }
-      if (prev.tasks.length >= 6) return prev;
       return {
         ...prev,
-        tasks: [
-          ...prev.tasks,
-          {
-            id: `idea-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            title: idea.title,
-            estimateMinutes: idea.estimateMinutes,
-            priority: idea.priority,
-            scheduledDateKey: todayKey,
-          },
-        ],
+        tasks: addOnboardingTask(
+          prev.tasks,
+          starter.title,
+          starter.durationMinutes,
+          `onb-${starter.id}-${Date.now()}`
+        ),
       };
     });
   };
 
-  const handleUpdateTaskField = (
-    taskId: string,
-    updates: Partial<{
-      estimateMinutes: number;
-      scheduledDateKey: string;
-      preferredStartTime: string | undefined;
-    }>
-  ) => {
+  const handleAddCustomTask = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const cleaned = customTitle.trim();
+    if (!cleaned) return;
+    triggerHaptic('tap');
+    playSfx('click');
     setDraft((prev) => ({
       ...prev,
-      tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, ...updates } : t)),
+      tasks: addOnboardingTask(
+        prev.tasks,
+        cleaned,
+        customDuration,
+        `onb-custom-${Date.now()}`
+      ),
+    }));
+    setCustomTitle('');
+  };
+
+  const startEditingTask = (taskId: string, currentTitle: string, currentDuration: number) => {
+    triggerHaptic('tap');
+    setEditingTaskId(taskId);
+    setEditTitleValue(currentTitle);
+    setEditDurationValue(currentDuration);
+  };
+
+  const commitEditingTask = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!editingTaskId) return;
+    triggerHaptic('select');
+    playSfx('click');
+    setDraft((prev) => ({
+      ...prev,
+      tasks: updateOnboardingTask(prev.tasks, editingTaskId, {
+        title: editTitleValue,
+        estimateMinutes: editDurationValue,
+      }),
+    }));
+    setEditingTaskId(null);
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    triggerHaptic('tap');
+    playSfx('click');
+    if (editingTaskId === taskId) setEditingTaskId(null);
+    setDraft((prev) => ({
+      ...prev,
+      tasks: removeOnboardingTask(prev.tasks, taskId),
     }));
   };
 
-  const handleRemoveTask = (taskId: string) => {
-    setDraft((prev) => ({
-      ...prev,
-      tasks: prev.tasks.filter((t) => t.id !== taskId),
-    }));
-  };
+  const buildFinalDraft = (): OnboardingDraft => ({
+    ...draft,
+    displayName: draft.displayName.trim() || 'Friend',
+  });
 
-  const persistPersonalIdentity = () => {
-    const existing = loadPersonalIdentityProfile(draft.persona);
-    savePersonalIdentityProfile({
-      ...existing,
-      careerRole: draft.careerTitle?.trim() || existing.careerRole || activePreset.label,
-      hobbies: selectedHobbies.length > 0 ? selectedHobbies : existing.hobbies,
-    });
-  };
-
-  const buildFinalDraft = (): OnboardingDraft => {
-    persistPersonalIdentity();
-    const pendingTitle = customTitle.trim();
-    const tasksWithPending =
-      pendingTitle.length > 0
-        ? [
-            ...draft.tasks,
-            {
-              id: `custom-pending-${Date.now()}`,
-              title: pendingTitle,
-              estimateMinutes: customDuration,
-              priority: draft.tasks.length === 0 ? ('HIGH' as const) : ('MEDIUM' as const),
-              scheduledDateKey: customDateKey,
-              preferredStartTime: customStartTime || undefined,
-            },
-          ]
-        : draft.tasks;
-
-    return {
-      ...draft,
-      displayName: draft.displayName.trim() || 'Friend',
-      careerTitle: draft.careerTitle?.trim() || activePreset.label,
-      hobbies: selectedHobbies,
-      workStartMinutes: Math.max(480, Math.min(600, draft.workStartMinutes)),
-      workEndMinutes: 1260, // 9:00 PM
-      bufferMinutes: 10,
-      anchors: draft.anchors.filter((a) => a.enabled),
-      tasks: tasksWithPending,
-    };
-  };
-
-  const handlePrimaryFinishClick = () => {
+  const handleFinishAction = () => {
+    if (signingIn) return;
+    triggerHaptic('success');
+    playSfx('complete');
     if (isSignedIn) {
-      void handleFinishGoogle();
-    } else {
-      // Deferred Login Gate: only prompt to sign in AFTER user interacted & is ready to save
-      setSaveGateOpen(true);
+      onStartLocally(buildFinalDraft());
+      return;
     }
+    setShowSaveModal(true);
   };
 
-  const handleFinishLocal = () => {
-    setSaveGateOpen(false);
+  const handleContinueLocally = () => {
+    setShowSaveModal(false);
+    triggerHaptic('success');
     onStartLocally(buildFinalDraft());
   };
 
-  const handleFinishGoogle = async () => {
-    setSubmitting(true);
-    try {
-      const ok = await onSaveWithGoogle(buildFinalDraft());
-      if (ok) {
-        setSaveGateOpen(false);
-      }
-    } finally {
-      setSubmitting(false);
+  const handleGoogleSave = async () => {
+    triggerHaptic('tap');
+    const ok = await onSaveWithGoogle(buildFinalDraft());
+    if (ok) setShowSaveModal(false);
+  };
+
+  const handleFacebookSave = async () => {
+    if (!onSaveWithFacebook) return;
+    triggerHaptic('tap');
+    const ok = await onSaveWithFacebook(buildFinalDraft());
+    if (ok) setShowSaveModal(false);
+  };
+
+  const handleEmailSave = async (credentials: {
+    displayName?: string;
+    email: string;
+    password: string;
+    mode: 'signup' | 'signin';
+  }) => {
+    if (!onSaveWithEmailPassword) return;
+    const ok = await onSaveWithEmailPassword(buildFinalDraft(), credentials);
+    if (ok) setShowSaveModal(false);
+  };
+
+  const handleStepBack = () => {
+    triggerHaptic('tap');
+    const idx = getOnboardingStepIndex(step);
+    if (idx > 0) {
+      setStep(ONBOARDING_STEPS[idx - 1]);
     }
   };
 
-  const empatheticMessage = useMemo(
-    () =>
-      buildEmpatheticStarterMessage({
-        displayName: draft.displayName,
-        personaLabel: activePreset.label,
-        careerRole: draft.careerTitle,
-        peakFocus: draft.peakFocus,
-        hobbies: selectedHobbies,
-      }),
-    [draft.displayName, activePreset.label, draft.careerTitle, draft.peakFocus, selectedHobbies]
-  );
+  const handleStepForward = () => {
+    triggerHaptic('tap');
+    playSfx('click');
+    const idx = getOnboardingStepIndex(step);
+    if (idx < ONBOARDING_STEPS.length - 1) {
+      setStep(ONBOARDING_STEPS[idx + 1]);
+    }
+  };
+
+  const stepGuideNote =
+    step === 'welcome'
+      ? "Hi, I'm Charlie Blue. Let's turn mental noise into one calm visual day."
+      : step === 'identity'
+        ? "First, what is your name? Knowing how your mind works helps me plan around you automatically."
+        : step === 'mirror'
+          ? firstName
+            ? `Nice to meet you, ${firstName}! What's making your days feel heaviest right now?`
+            : "Hey! I'm Charlie Blue. What's making your days feel heaviest right now?"
+          : step === 'rhythm'
+            ? `${mirrorEchoLine} When are you most active?`
+            : step === 'boundaries'
+              ? firstName
+                ? `Before any work goes in, ${firstName}, let's protect your daily meals and recharge.`
+                : "Before any work goes in, let's protect your daily meals and recharge."
+              : step === 'focus'
+                ? firstName
+                  ? `Now, ${firstName} — what's 1 task you want to finish today?`
+                  : "Now, what's 1 task you want to finish today?"
+                : firstName
+                  ? `You did it, ${firstName}! Your calm day is ready — built around how your mind works.`
+                  : 'You did it! Your calm day is ready — built around your real life.';
+
+  const stepMood: CharlieMood =
+    step === 'welcome' || step === 'identity'
+      ? 'greeting'
+      : step === 'mirror'
+        ? 'greeting'
+        : step === 'rhythm'
+          ? 'empathy'
+          : step === 'boundaries'
+            ? 'thinking'
+            : step === 'focus'
+              ? 'excited'
+              : 'celebrating';
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#F7F6FF] overflow-hidden">
-      {/* Scrollable Body with Full-Bleed Edge-to-Edge Vertical Gradient Fade Illustration */}
-      <div className="flex-1 min-h-0 overflow-y-auto">
-        <div
-          className={`relative w-full overflow-hidden bg-[#ECE9FF] shrink-0 transition-all duration-300 ${
-            step === 'welcome'
-              ? 'h-[210px] sm:h-[250px]'
-              : 'h-[112px] sm:h-[136px]'
-          }`}
-        >
-          <AnimatePresence mode="wait">
-            <motion.img
-              key={step}
-              src={heroArt.src}
-              alt={heroArt.alt}
-              initial={{ opacity: 0, scale: 1.04 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.35, ease: 'easeOut' }}
-              className="w-full h-full object-cover object-center select-none"
-              draggable={false}
-            />
-          </AnimatePresence>
+    <div
+      data-testid="onboarding-screen"
+      className="h-[100dvh] w-full bg-white lg:bg-[#F7F6FF] dark:bg-[#0D0E1B] text-[#1A1B2E] dark:text-[#F4F5FF] flex flex-col overflow-hidden"
+    >
+      {/* Celebration Confetti Burst on Final Step */}
+      {step === 'celebrate' && <OnboardingConfettiBurst />}
 
-          {/* Full-screen vertical gradient fade seamlessly dissolving artwork into #F7F6FF canvas */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                'linear-gradient(to bottom, rgba(247,246,255,0.08) 0%, rgba(247,246,255,0.34) 48%, rgba(247,246,255,0.88) 78%, #F7F6FF 100%)',
-            }}
-          />
-
-          {/* Floating Top Header Controls (No early sign-in wall) */}
-          <div className="absolute top-0 inset-x-0 px-4 pt-[max(1rem,env(safe-area-inset-top))] flex items-center justify-between gap-2 z-10">
-            {stepIndex > 0 ? (
-              <button
-                type="button"
-                onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
-                aria-label="Previous step"
-                className="w-10 h-10 rounded-full bg-white/88 backdrop-blur-md border border-white/80 text-[#1A1B2E] flex items-center justify-center shadow-xs hover:bg-white transition cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-            ) : (
-              <div className="inline-flex items-center gap-2 rounded-full bg-white/88 backdrop-blur-md border border-white/80 px-3 py-1.5 shadow-xs">
-                <BrandMark size={20} />
-                <span className="text-xs font-extrabold text-[#1A1B2E] tracking-tight">
-                  Prioritize
-                </span>
-              </div>
-            )}
-
-            {/* Step Progress Dots */}
-            {stepIndex > 0 && (
-              <div className="flex items-center gap-1.5" aria-label={`Step ${stepIndex + 1} of 4`}>
-                {STEP_ORDER.map((id, idx) => (
-                  <span
-                    key={id}
-                    className={`h-1.5 rounded-full transition-all duration-300 ${
-                      idx === stepIndex
-                        ? 'w-6 bg-[#5B4BE7]'
-                        : idx < stepIndex
-                          ? 'w-2.5 bg-[#5B4BE7]/60'
-                          : 'w-2 bg-[#5B4BE7]/20'
-                    }`}
-                  />
-                ))}
-              </div>
-            )}
-
-            {onCancelReplay ? (
-              <button
-                type="button"
-                onClick={onCancelReplay}
-                className="min-h-[36px] px-3.5 rounded-full bg-white/88 backdrop-blur-md border border-white/80 text-xs font-extrabold text-[#4332C8] shadow-xs hover:bg-white transition cursor-pointer"
-              >
-                Close
-              </button>
-            ) : stepIndex > 0 ? (
-              <button
-                type="button"
-                onClick={handlePrimaryFinishClick}
-                className="min-h-[36px] px-3.5 rounded-full bg-white/88 backdrop-blur-md border border-white/80 text-xs font-extrabold text-[#52546E] shadow-xs hover:bg-white transition cursor-pointer"
-              >
-                Skip
-              </button>
-            ) : (
-              <div className="w-10" aria-hidden="true" />
-            )}
+      {/* Generous Top Safe-Area Header — Clears iPhone notch / Dynamic Island / status bar */}
+      <header className="w-full max-w-[1160px] mx-auto px-5 sm:px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-3 flex items-center gap-3 shrink-0">
+        {activeStepIdx > 0 ? (
+          <button
+            type="button"
+            onClick={handleStepBack}
+            aria-label="Go back to previous step"
+            data-testid="onboarding-back-btn"
+            className="w-10 h-10 rounded-xl bg-[#F4F3FC] lg:bg-white dark:bg-[#191B33] border border-[#E6E2F8] dark:border-[#2C2F54] text-[#4332C8] dark:text-[#B5ACFF] flex items-center justify-center transition cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+        ) : (
+          <div className="w-10 h-10 flex items-center justify-center shrink-0">
+            <BrandMark size={28} />
           </div>
+        )}
+
+        {/* Thick Growing Purple Progress Bar — Pure momentum psychology, zero step numbers */}
+        <div
+          role="progressbar"
+          aria-valuenow={progressPercent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Onboarding progress"
+          data-testid="onboarding-progress-bar"
+          className="flex-1 h-3.5 rounded-full bg-[#ECEAF8] dark:bg-[#222645] overflow-hidden"
+        >
+          <motion.div
+            initial={false}
+            animate={{ width: `${progressPercent}%` }}
+            transition={{ duration: 0.4, ease: EASE_PREMIUM }}
+            className="h-full rounded-full bg-[#5B4BE7] dark:bg-[#6E5FFF] relative"
+          >
+            <span className="absolute inset-x-2.5 top-[3px] h-[3px] rounded-full bg-white/30" />
+          </motion.div>
         </div>
 
-        {/* Content Body Flowing Directly Out of the Faded Artwork */}
-        <div className="relative z-10 -mt-9 px-5 pb-6 max-w-xl mx-auto">
-          {authError && (
-            <div
-              role="alert"
-              className="mb-4 rounded-2xl bg-[#FDECEC] border border-[#F8BABA] px-3.5 py-2.5 text-xs font-bold text-[#9C2B2B]"
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onToggleTheme && (
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={
+                resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to Obsidian dark theme'
+              }
+              className="w-10 h-10 rounded-xl bg-[#F4F3FC] lg:bg-white dark:bg-[#191B33] border border-[#E6E2F8] dark:border-[#2C2F54] text-[#4332C8] dark:text-[#FBC94A] flex items-center justify-center transition cursor-pointer"
             >
-              {authError}
-            </div>
+              {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
           )}
+          {onCancelReplay && (
+            <button
+              type="button"
+              onClick={onCancelReplay}
+              className="min-h-[36px] px-2.5 rounded-xl text-xs font-bold text-[#6E708D] dark:text-[#9CA0C4] hover:text-[#1A1B2E] dark:hover:text-white transition cursor-pointer whitespace-nowrap"
+            >
+              Close
+            </button>
+          )}
+        </div>
+      </header>
 
-          <AnimatePresence mode="wait">
-            {/* STEP 1: WELCOME */}
-            {step === 'welcome' && (
-              <motion.div
+      {/* Main Flex Stage — Centered One-Thing-At-A-Time Content + Pinned Bottom CTA */}
+      <main className="flex-1 min-h-0 w-full max-w-[1160px] mx-auto px-5 sm:px-6 flex flex-col lg:grid lg:grid-cols-12 lg:gap-10 lg:items-center overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col lg:col-span-7 w-full max-w-[520px] mx-auto lg:mx-0 lg:h-[640px] lg:rounded-[30px] lg:bg-white lg:dark:bg-[#161830] lg:border lg:border-[#E6E2F8] lg:dark:border-[#292C50] lg:px-8 lg:pt-7 lg:pb-6 lg:shadow-[0_18px_48px_rgba(79,64,232,0.08)]">
+          <AnimatePresence mode="wait" initial={false}>
+            {step === 'welcome' ? (
+              /* HOME START SCREEN: APP LOGO + TITLE + CALM ENTRY */
+              <motion.section
                 key="step-welcome"
+                data-testid="onboarding-step-welcome"
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.22 }}
-                className="space-y-4"
+                exit={{ opacity: 0, x: -18 }}
+                transition={{ duration: 0.22, ease: EASE_PREMIUM }}
+                className="flex-1 min-h-0 flex flex-col"
               >
-                <div className="space-y-2">
-                  <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#1A1B2E] leading-[1.12] text-balance">
-                    Turn your day into one calm timeline
-                  </h1>
-                  <p className="text-sm sm:text-base text-[#52546E] leading-relaxed">
-                    Protect your meals and sleep, slot your tasks around them, and start each block on time with a focus timer.
-                  </p>
-                </div>
-
-                <div className="space-y-2.5">
-                  <div className="rounded-2xl bg-white border border-[#E8E6F5] p-3.5 flex items-start gap-3">
-                    <span className="w-9 h-9 rounded-xl bg-[#ECE9FF] text-[#4332C8] flex items-center justify-center shrink-0">
-                      <CalendarDays className="w-4 h-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-extrabold text-[#1A1B2E]">
-                        Built around your real rhythm
-                      </div>
-                      <p className="text-xs text-[#6A6C89] mt-0.5 leading-relaxed">
-                        Set your wake and sleep hours, keep or skip meals, and never double-book yourself.
-                      </p>
+                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col items-center justify-center text-center gap-5">
+                  <div className="flex flex-col items-center gap-3">
+                    <div className="w-20 h-20 rounded-[26px] bg-linear-to-br from-[#4734CE] via-[#5B4BE7] to-[#7D5FF6] shadow-[0_16px_36px_rgba(91,75,231,0.32)] flex items-center justify-center ring-4 ring-[#ECE9FF] dark:ring-[#262354]">
+                      <BrandMark size={46} />
                     </div>
-                  </div>
-
-                  <div className="rounded-2xl bg-white border border-[#E8E6F5] p-3.5 flex items-start gap-3">
-                    <span className="w-9 h-9 rounded-xl bg-[#FFF4D6] text-[#9E5B08] flex items-center justify-center shrink-0">
-                      <Bell className="w-4 h-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-extrabold text-[#1A1B2E]">
-                        Reminders &amp; one-tap focus timer
-                      </div>
-                      <p className="text-xs text-[#6A6C89] mt-0.5 leading-relaxed">
-                        Get nudged when a block starts, stay locked in, and rebalance smoothly if plans slip.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-
-            {/* STEP 2: ABOUT YOU (NAME, FIELD, PERSONALITY & HOBBIES) */}
-            {step === 'about' && (
-              <motion.div
-                key="step-about"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.22 }}
-                className="space-y-5"
-              >
-                <div className="space-y-1.5">
-                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#1A1B2E] leading-tight text-balance">
-                    Let&apos;s get to know you
-                  </h1>
-                  <p className="text-sm text-[#52546E]">
-                    Personalize your workspace so your dashboard and timeline feel like yours.
-                  </p>
-                </div>
-
-                {/* First name */}
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="onboarding-name"
-                    className="block text-xs font-extrabold text-[#1A1B2E]"
-                  >
-                    What should Prioritize call you?
-                  </label>
-                  <input
-                    id="onboarding-name"
-                    type="text"
-                    value={draft.displayName}
-                    onChange={(e) => setDraft((p) => ({ ...p, displayName: e.target.value }))}
-                    placeholder="Your first name (e.g., Alex)"
-                    className="w-full min-h-[48px] rounded-2xl bg-white border border-[#E5E2F5] focus:border-[#5B4BE7] px-4 text-sm font-semibold text-[#1A1B2E] outline-none transition"
-                  />
-                </div>
-
-                {/* Career / Field */}
-                <div className="space-y-2">
-                  <div className="text-xs font-extrabold text-[#1A1B2E]">
-                    What best describes your career or focus?
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {FIELD_OPTIONS.map(({ id, label, hint, Icon }) => {
-                      const active = draft.persona === id;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => handleSelectField(id)}
-                          aria-pressed={active}
-                          className={`rounded-2xl p-3 text-left border-2 transition cursor-pointer ${
-                            active
-                              ? 'bg-[#F4F1FF] border-[#5B4BE7] shadow-2xs'
-                              : 'bg-white border-transparent hover:border-[#DCD6FA]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                                active
-                                  ? 'bg-[#5B4BE7] text-white'
-                                  : 'bg-[#F3F1FC] text-[#5B4BE7]'
-                              }`}
-                            >
-                              <Icon className="w-3.5 h-3.5" />
-                            </span>
-                            <span className="text-xs font-extrabold text-[#1A1B2E] truncate">
-                              {label}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-[#6A6C89] mt-1.5 leading-snug">
-                            {hint}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Energy Personality */}
-                <div className="space-y-2">
-                  <div className="text-xs font-extrabold text-[#1A1B2E]">
-                    When is your energy naturally highest?
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {PERSONALITY_OPTIONS.map((opt) => {
-                      const active = draft.peakFocus === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleSelectPersonality(opt.id)}
-                          aria-pressed={active}
-                          className={`rounded-2xl px-2.5 py-3 text-center border-2 transition cursor-pointer ${
-                            active
-                              ? 'bg-[#FFF5D9] border-[#FBC94A] text-[#1A1B2E]'
-                              : 'bg-white border-transparent text-[#52546E] hover:border-[#E2DCF8]'
-                          }`}
-                        >
-                          <div className="text-xs font-extrabold leading-tight">{opt.label}</div>
-                          <div className="text-[10px] text-[#6A6C89] mt-1 leading-tight">
-                            {opt.hint}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Hobbies & Personal Interests */}
-                <div className="space-y-2">
-                  <div className="text-xs font-extrabold text-[#1A1B2E] inline-flex items-center gap-1.5">
-                    <Heart className="w-3.5 h-3.5 text-[#E04F6D]" />
-                    <span>Pick a couple hobbies or likes (optional)</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {HOBBY_CATALOG.slice(0, 8).map((hobby) => {
-                      const active = selectedHobbies.includes(hobby);
-                      return (
-                        <button
-                          key={hobby}
-                          type="button"
-                          onClick={() => handleToggleHobby(hobby)}
-                          aria-pressed={active}
-                          className={`min-h-[34px] px-3 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
-                            active
-                              ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white'
-                              : 'bg-white border-[#E6E2F8] text-[#52546E] hover:border-[#C5BDF5]'
-                          }`}
-                        >
-                          {hobby}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </motion.div>
-            )}
-
-            {/* STEP 3: INTERACTIVE DAY & NIGHT SLIDER + CUSTOMIZABLE MEALS/ESSENTIALS */}
-            {step === 'essentials' && (
-              <motion.div
-                key="step-essentials"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.22 }}
-                className="space-y-4"
-              >
-                <div className="space-y-1">
-                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#1A1B2E] leading-tight text-balance">
-                    Your day &amp; night rhythm
-                  </h1>
-                  <p className="text-sm text-[#52546E]">
-                    Drag the Sun and Moon to set your wake and sleep window, then customize or skip
-                    any meal or routine below.
-                  </p>
-                </div>
-
-                {/* Interactive 24-Hour Day & Night Circular Slider */}
-                <SleepDayNightSlider
-                  wakeMinutes={draft.wakeMinutes}
-                  sleepMinutes={draft.sleepMinutes}
-                  onChangeWake={handleChangeWake}
-                  onChangeSleep={handleChangeSleep}
-                />
-
-                {/* Customizable & Reorderable Meals & Core Habits (12-Hour Local Time) */}
-                {(() => {
-                  const { leading, middle, trailing } = partitionAnchors(draft.anchors);
-
-                  const renderBoundaryAnchor = (
-                    anchor: OnboardingDraft['anchors'][number],
-                    pinLabel: string
-                  ) => {
-                    const AnchorIcon = getAnchorIcon(anchor.id);
-                    const shortLabel = getShortAnchorLabel(anchor.id, anchor.title);
-                    const displayTime = formatMinutesTo12h(parseHHMMToMinutes(anchor.startTime));
-                    return (
-                      <div
-                        key={anchor.id}
-                        data-testid={`anchor-row-${anchor.id}`}
-                        className={`rounded-2xl px-3 py-2.5 border-2 flex items-center justify-between gap-2 transition ${
-                          anchor.enabled
-                            ? 'bg-[#F8F6FF] border-[#DFD8FA] shadow-2xs'
-                            : 'bg-[#F3F2FA] border-transparent opacity-65'
-                        }`}
+                    <div className="space-y-1">
+                      <h1
+                        data-testid="onboarding-home-title"
+                        className="font-['Plus_Jakarta_Sans'] text-3xl sm:text-4xl font-extrabold tracking-tight text-[#1A1B2E] dark:text-white"
                       >
-                        <button
-                          type="button"
-                          onClick={() => handleToggleAnchor(anchor.id)}
-                          aria-pressed={anchor.enabled}
-                          aria-label={`${anchor.enabled ? 'Skip' : 'Include'} ${shortLabel}`}
-                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
-                        >
-                          <span
-                            className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition ${
-                              anchor.enabled
-                                ? 'bg-[#5B4BE7] text-white'
-                                : 'bg-white border border-[#CFC9F4] text-transparent'
-                            }`}
-                          >
-                            <Check className="w-3.5 h-3.5" strokeWidth={3} />
-                          </span>
-                          <AnchorIcon className="w-4 h-4 text-[#5B4BE7] shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-xs font-extrabold text-[#1A1B2E] truncate">
-                                {shortLabel}
-                              </span>
-                              <span className="text-[10px] font-bold text-[#6E63D9] shrink-0 whitespace-nowrap">
-                                {pinLabel}
-                              </span>
-                            </div>
-                            <div className="text-[11px] font-semibold text-[#6A6C89] tabular-nums truncate">
-                              {anchor.enabled ? displayTime : 'Skipped'}
-                            </div>
-                          </div>
-                        </button>
-
-                        {anchor.enabled && (
-                          <TimePicker12h
-                            value={anchor.startTime}
-                            onChange={(nextHHMM) =>
-                              handleChangeAnchorStartTime(anchor.id, nextHHMM)
-                            }
-                            ariaLabelPrefix={shortLabel}
-                            compact
-                          />
-                        )}
-                      </div>
-                    );
-                  };
-
-                  return (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="text-xs font-extrabold text-[#1A1B2E]">
-                          Meals &amp; daily moments
-                        </div>
-                        <span className="text-[11px] font-semibold text-[#6A6C89]">
-                          Drag or tap arrows to reorder · Local 12h time
-                        </span>
-                      </div>
-
-                      <div className="space-y-2" data-testid="onboarding-anchors-list">
-                        {leading.map((anchor) => renderBoundaryAnchor(anchor, 'Start'))}
-
-                        <Reorder.Group
-                          axis="y"
-                          values={middle}
-                          onReorder={handleReorderMiddleAnchors}
-                          className="space-y-2"
-                        >
-                          {middle.map((anchor, mIdx) => {
-                            const AnchorIcon = getAnchorIcon(anchor.id);
-                            const shortLabel = getShortAnchorLabel(anchor.id, anchor.title);
-                            const displayTime = formatMinutesTo12h(
-                              parseHHMMToMinutes(anchor.startTime)
-                            );
-                            return (
-                              <Reorder.Item
-                                key={anchor.id}
-                                value={anchor}
-                                data-testid={`anchor-row-${anchor.id}`}
-                                className={`rounded-2xl px-2.5 py-2.5 border-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 transition list-none ${
-                                  anchor.enabled
-                                    ? 'bg-white border-[#E5E0FA] shadow-2xs'
-                                    : 'bg-[#F3F2FA] border-transparent opacity-65'
-                                }`}
-                              >
-                                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                                  <span
-                                    aria-hidden="true"
-                                    className="text-[#9E9AC8] cursor-grab active:cursor-grabbing shrink-0 touch-none px-0.5"
-                                    title="Drag to reorder"
-                                  >
-                                    <GripVertical className="w-4 h-4" />
-                                  </span>
-
-                                  <div className="flex flex-col gap-0.5 shrink-0">
-                                    <button
-                                      type="button"
-                                      disabled={mIdx === 0}
-                                      onClick={() => handleMoveAnchor(anchor.id, 'up')}
-                                      aria-label={`Move ${shortLabel} earlier`}
-                                      className="w-5 h-5 rounded-md bg-[#F4F1FF] hover:bg-[#E4DFFA] disabled:opacity-30 text-[#4332C8] flex items-center justify-center transition cursor-pointer"
-                                    >
-                                      <ArrowUp className="w-3 h-3" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={mIdx === middle.length - 1}
-                                      onClick={() => handleMoveAnchor(anchor.id, 'down')}
-                                      aria-label={`Move ${shortLabel} later`}
-                                      className="w-5 h-5 rounded-md bg-[#F4F1FF] hover:bg-[#E4DFFA] disabled:opacity-30 text-[#4332C8] flex items-center justify-center transition cursor-pointer"
-                                    >
-                                      <ArrowDown className="w-3 h-3" />
-                                    </button>
-                                  </div>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleAnchor(anchor.id)}
-                                    aria-pressed={anchor.enabled}
-                                    aria-label={`${anchor.enabled ? 'Skip' : 'Include'} ${shortLabel}`}
-                                    className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer pl-0.5"
-                                  >
-                                    <span
-                                      className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition ${
-                                        anchor.enabled
-                                          ? 'bg-[#5B4BE7] text-white'
-                                          : 'bg-white border border-[#CFC9F4] text-transparent'
-                                      }`}
-                                    >
-                                      <Check className="w-3 h-3" strokeWidth={3} />
-                                    </span>
-                                    <AnchorIcon className="w-3.5 h-3.5 text-[#5B4BE7] shrink-0" />
-                                    <div className="min-w-0">
-                                      <div className="text-xs font-extrabold text-[#1A1B2E] truncate">
-                                        {shortLabel}
-                                      </div>
-                                      <div className="text-[11px] font-semibold text-[#6A6C89] tabular-nums">
-                                        {anchor.enabled ? displayTime : 'Skipped'}
-                                      </div>
-                                    </div>
-                                  </button>
-                                </div>
-
-                                {anchor.enabled && (
-                                  <TimePicker12h
-                                    value={anchor.startTime}
-                                    onChange={(nextHHMM) =>
-                                      handleChangeAnchorStartTime(anchor.id, nextHHMM)
-                                    }
-                                    ariaLabelPrefix={shortLabel}
-                                    compact
-                                  />
-                                )}
-                              </Reorder.Item>
-                            );
-                          })}
-                        </Reorder.Group>
-
-                        {trailing.map((anchor) => renderBoundaryAnchor(anchor, 'End'))}
-                      </div>
+                        Prioritize
+                      </h1>
+                      <p className="text-xs font-extrabold tracking-wide uppercase text-[#5B4BE7] dark:text-[#FBC94A]">
+                        Prioritize Beta · Founding Cohort (50 Spots)
+                      </p>
                     </div>
-                  );
-                })()}
-              </motion.div>
-            )}
-
-            {/* STEP 4: USER-FIRST STARTER TASK WITH DATE, TIME & DURATION + PERSONALIZED RECOMMENDATIONS */}
-            {step === 'tasks' && (
-              <motion.div
-                key="step-tasks"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.22 }}
-                className="space-y-4"
-              >
-                <div className="space-y-1.5">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#5B4BE7]">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Personalized for {activePreset.label}</span>
                   </div>
-                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#1A1B2E] leading-tight text-balance">
-                    What is on your mind first?
-                  </h1>
-                  <p className="text-sm text-[#52546E] leading-relaxed">{empatheticMessage}</p>
+
+                  <div className="max-w-sm space-y-2.5">
+                    <p className="text-base sm:text-lg font-extrabold text-[#1F1E3A] dark:text-[#EEF0FF] leading-snug text-balance">
+                      Stop carrying your entire day in your head.
+                    </p>
+                    <p className="text-xs sm:text-sm font-medium text-[#5E607A] dark:text-[#A4A8C7] leading-relaxed">
+                      Answer a few quick questions with Charlie Blue so we can shape a calm visual
+                      timeline around how your mind works.
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl bg-[#F6F4FF] dark:bg-[#1B1E3B] border border-[#E4DFFA] dark:border-[#2F3462] px-4 py-3 flex items-center gap-3 max-w-sm text-left">
+                    <CharlieBlue size={44} mood="greeting" className="shrink-0" />
+                    <p className="text-xs font-bold text-[#2F2D4E] dark:text-[#E2E5FF] leading-snug">
+                      Free Founding Access — takes 60 seconds, zero clutter.
+                    </p>
+                  </div>
                 </div>
 
-                {/* User-First Task Composer (Title + Date + Start Time + Duration) */}
-                <form
-                  onSubmit={handleAddCustomTask}
-                  className="rounded-[24px] bg-white border border-[#E4DFF8] p-4 space-y-3 shadow-2xs"
-                >
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="starter-task-input"
-                      className="block text-xs font-extrabold text-[#1A1B2E]"
+                {/* Pinned Bottom CTA + Returning User Sign-In */}
+                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0 space-y-2.5">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    onClick={handleStepForward}
+                    data-testid="onboarding-get-started-btn"
+                    className="w-full min-h-[54px] px-6 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_rgba(91,75,231,0.28)] transition cursor-pointer"
+                  >
+                    <span>Get Started</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </motion.button>
+
+                  {!isSignedIn && (
+                    <button
+                      type="button"
+                      data-testid="onboarding-existing-signin-btn"
+                      onClick={() => {
+                        if (onOpenExistingSignIn) {
+                          onOpenExistingSignIn();
+                        } else {
+                          void onSignInExisting();
+                        }
+                      }}
+                      className="w-full min-h-[42px] rounded-xl text-xs font-extrabold text-[#5B4BE7] dark:text-[#B5ACFF] hover:bg-[#F4F2FF] dark:hover:bg-[#1E2142] transition cursor-pointer"
                     >
-                      Add your own task
+                      Already have an account? Sign in
+                    </button>
+                  )}
+                </div>
+              </motion.section>
+            ) : step === 'identity' ? (
+              /* STEP 1: PERSONALIZED NAME + PSYCHOLOGICAL MIND-STYLE QUESTION */
+              <motion.section
+                key="step-identity"
+                data-testid="onboarding-step-identity"
+                initial={{ opacity: 0, x: 18 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -18 }}
+                transition={{ duration: 0.2, ease: EASE_PREMIUM }}
+                className="flex-1 min-h-0 flex flex-col"
+              >
+                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-5">
+                  <CharlieGuideHeader
+                    mood="greeting"
+                    message={stepGuideNote}
+                    testId="onboarding-charlie-bubble"
+                  />
+
+                  <div className="space-y-2">
+                    <label
+                      htmlFor="onboarding-name-input"
+                      className="block text-xs font-extrabold text-[#52546E] dark:text-[#A4A8C7] px-0.5"
+                    >
+                      What should Charlie Blue call you?
                     </label>
                     <input
-                      id="starter-task-input"
+                      id="onboarding-name-input"
+                      data-testid="onboarding-name-input"
                       type="text"
-                      value={customTitle}
-                      onChange={(e) => setCustomTitle(e.target.value)}
-                      placeholder="e.g., Finish client deck, Study chapter 4..."
-                      className="w-full min-h-[44px] rounded-xl bg-[#F7F6FF] border border-[#E5E2F5] focus:border-[#5B4BE7] focus:bg-white px-3.5 text-sm font-semibold text-[#1A1B2E] outline-none transition"
+                      autoComplete="given-name"
+                      value={draft.displayName}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          displayName: e.target.value.slice(0, 60),
+                        }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleStepForward();
+                        }
+                      }}
+                      placeholder="Enter your first name..."
+                      className="w-full min-h-[50px] rounded-2xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E4E0F7] dark:border-[#2E3258] focus:border-[#5B4BE7] px-4 text-base font-extrabold text-[#1A1B2E] dark:text-white placeholder:text-[#8E90AA] outline-none transition"
                     />
                   </div>
 
-                  {/* Date & Start Time Row */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <span className="block text-[11px] font-bold text-[#6A6C89]">Date</span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setCustomDateKey(todayKey)}
-                          className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
-                            customDateKey === todayKey
-                              ? 'bg-[#5B4BE7] text-white'
-                              : 'bg-[#F4F3FB] text-[#52546E]'
-                          }`}
-                        >
-                          Today
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setCustomDateKey(tomorrowKey)}
-                          className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
-                            customDateKey === tomorrowKey
-                              ? 'bg-[#5B4BE7] text-white'
-                              : 'bg-[#F4F3FB] text-[#52546E]'
-                          }`}
-                        >
-                          Tomorrow
-                        </button>
-                      </div>
-                      <input
-                        type="date"
-                        aria-label="Starter task date"
-                        value={customDateKey}
-                        onChange={(e) => e.target.value && setCustomDateKey(e.target.value)}
-                        className="w-full min-h-[34px] rounded-lg bg-[#F7F6FF] border border-[#E6E2F8] px-2.5 text-[11px] font-bold text-[#1A1B2E] tabular-nums outline-none"
-                      />
+                  <div className="space-y-2">
+                    <div className="text-xs font-extrabold text-[#52546E] dark:text-[#A4A8C7] px-0.5">
+                      How does your mind handle a busy day best?
                     </div>
-
-                    <div className="space-y-1">
-                      <span className="block text-[11px] font-bold text-[#6A6C89]">
-                        Start time (12h)
-                      </span>
-                      <TimePicker12h
-                        value={customStartTime}
-                        onChange={(nextHHMM) => setCustomStartTime(nextHHMM)}
-                        ariaLabelPrefix="Starter task start time"
-                      />
-                      <span className="block text-[10px] font-semibold text-[#7A7C98]">
-                        {customStartTime
-                          ? `Alarm set for ${formatMinutesTo12h(parseHHMMToMinutes(customStartTime))}`
-                          : 'Flexible slot'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Duration + Add CTA */}
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <div className="flex items-center gap-1 flex-wrap">
-                      {DURATION_CHOICES.map((mins) => {
-                        const active = customDuration === mins;
+                    <div
+                      role="radiogroup"
+                      aria-label="How does your mind handle a busy day best"
+                      className="space-y-2"
+                    >
+                      {PSYCHOLOGY_STYLE_OPTIONS.map((opt) => {
+                        const active = psychologyStyle === opt.id;
                         return (
-                          <button
-                            key={mins}
+                          <motion.button
+                            key={opt.id}
                             type="button"
-                            onClick={() => setCustomDuration(mins)}
-                            className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-extrabold tabular-nums transition cursor-pointer ${
+                            role="radio"
+                            aria-checked={active}
+                            whileTap={{ scale: 0.98 }}
+                            transition={SPRING_SNAPPY}
+                            data-testid={`onboarding-psych-${opt.id}`}
+                            onClick={() => {
+                              triggerHaptic('select');
+                              playSfx('click');
+                              setPsychologyStyle(opt.id);
+                              setDraft((prev) => applyPsychologyStyleToDraft(prev, opt.id));
+                            }}
+                            className={`w-full px-4 py-3 rounded-2xl border text-left flex items-center justify-between gap-3 transition-[background-color,border-color,box-shadow] duration-75 cursor-pointer ${
                               active
-                                ? 'bg-[#FFF3D1] border border-[#FBC94A] text-[#9E5B08]'
-                                : 'bg-[#F4F3FB] text-[#52546E] hover:bg-[#EAE7FB]'
+                                ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white shadow-[0_8px_20px_rgba(91,75,231,0.22)]'
+                                : 'bg-[#F8F7FE] dark:bg-[#191C34] border-[#E8E5F8] dark:border-[#2B2F52] text-[#1A1B2E] dark:text-[#F4F5FF] hover:border-[#5B4BE7]'
                             }`}
                           >
-                            {formatDurationHuman(mins)}
+                            <div className="min-w-0">
+                              <div className="text-[13.5px] font-extrabold leading-tight">
+                                {opt.label}
+                              </div>
+                              <div
+                                className={`text-[11.5px] font-medium mt-0.5 leading-snug ${
+                                  active ? 'text-white/85' : 'text-[#646683] dark:text-[#9CA0C4]'
+                                }`}
+                              >
+                                {opt.description}
+                              </div>
+                            </div>
+                            <span
+                              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                                active
+                                  ? 'bg-white/22 text-white'
+                                  : 'bg-[#ECEAFE] dark:bg-[#272B4E] text-transparent'
+                              }`}
+                            >
+                              <Check className="w-3 h-3" strokeWidth={3} />
+                            </span>
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Pinned Bottom Thumb-Zone CTA */}
+                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    onClick={handleStepForward}
+                    data-testid="onboarding-continue-btn"
+                    className="w-full min-h-[52px] px-6 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(91,75,231,0.24)] transition cursor-pointer"
+                  >
+                    <span>{firstName ? `Continue as ${firstName}` : 'Continue'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </motion.button>
+                </div>
+              </motion.section>
+            ) : step === 'mirror' ? (
+              /* STEP 2: WHAT FEELS HEAVIEST RIGHT NOW */
+              <motion.section
+                key="step-mirror"
+                data-testid="onboarding-step-mirror"
+                initial={{ opacity: 0, x: 18 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -18 }}
+                transition={{ duration: 0.2, ease: EASE_PREMIUM }}
+                className="flex-1 min-h-0 flex flex-col"
+              >
+                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-6">
+                  <CharlieGuideHeader
+                    mood="greeting"
+                    message={stepGuideNote}
+                    testId="onboarding-charlie-bubble"
+                  />
+
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between text-xs font-bold text-[#6E708D] dark:text-[#9CA0C4] px-0.5">
+                      <span>Pick 1–2</span>
+                      <span className="tabular-nums text-[#5B4BE7] dark:text-[#FBC94A]">
+                        {selectedLoads.length} of {MAX_HEAVY_LOAD_PICKS}
+                      </span>
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="What is making your days feel heaviest right now"
+                      className="grid grid-cols-2 gap-2.5"
+                    >
+                      {HEAVIEST_LOAD_OPTIONS.map((option) => {
+                        const active = selectedLoads.includes(option.id);
+                        return (
+                          <motion.button
+                            key={option.id}
+                            type="button"
+                            aria-pressed={active}
+                            whileTap={{ scale: 0.97 }}
+                            transition={SPRING_SNAPPY}
+                            onClick={() => handleToggleLoad(option.id)}
+                            data-testid={`onboarding-load-${option.id}`}
+                            className={`min-h-[60px] px-3.5 py-3 rounded-2xl border text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                              active
+                                ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white shadow-[0_8px_20px_rgba(91,75,231,0.22)]'
+                                : 'bg-[#F8F7FE] dark:bg-[#191C34] border-[#E8E5F8] dark:border-[#2B2F52] text-[#1A1B2E] dark:text-[#F4F5FF] hover:border-[#5B4BE7]'
+                            }`}
+                          >
+                            <span className="text-[13px] sm:text-sm font-extrabold leading-snug">
+                              {option.label}
+                            </span>
+                            <span
+                              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition ${
+                                active
+                                  ? 'bg-white/22 text-white'
+                                  : 'bg-[#ECEAFE] dark:bg-[#272B4E] text-[#4332C8] dark:text-[#B5ACFF]'
+                              }`}
+                            >
+                              {active ? (
+                                <Check className="w-3 h-3" strokeWidth={3} />
+                              ) : (
+                                <Plus className="w-3 h-3" />
+                              )}
+                            </span>
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Pinned Bottom Thumb-Zone CTA */}
+                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    onClick={handleStepForward}
+                    data-testid="onboarding-continue-btn"
+                    className="w-full min-h-[52px] px-6 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(91,75,231,0.24)] transition cursor-pointer"
+                  >
+                    <span>Continue</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </motion.button>
+                </div>
+              </motion.section>
+            ) : step === 'rhythm' ? (
+              /* STEP 2 OF 5: WHEN ARE YOU MOST ACTIVE? (3 simple choices + optional exact times) */
+              <motion.section
+                key="step-rhythm"
+                data-testid="onboarding-step-rhythm"
+                initial={{ opacity: 0, x: 18 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -18 }}
+                transition={{ duration: 0.2, ease: EASE_PREMIUM }}
+                className="flex-1 min-h-0 flex flex-col"
+              >
+                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-5">
+                  <CharlieGuideHeader
+                    mood="empathy"
+                    message={stepGuideNote}
+                    testId="onboarding-dynamic-echo"
+                  />
+
+                  {/* Just 3 Crystal-Clear Choices */}
+                  <div
+                    role="radiogroup"
+                    aria-label="When are you most active"
+                    className="space-y-2.5"
+                  >
+                    {ENERGY_RHYTHM_OPTIONS.map((opt) => {
+                      const active = activeEnergyId === opt.id;
+                      return (
+                        <motion.button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          whileTap={{ scale: 0.98 }}
+                          transition={SPRING_SNAPPY}
+                          data-testid={`onboarding-rhythm-${opt.id}`}
+                          onClick={() => {
+                            triggerHaptic('select');
+                            playSfx('click');
+                            applyWakeSleepUpdate(opt.wakeMinutes, opt.sleepMinutes, opt.peakFocus);
+                          }}
+                          className={`w-full min-h-[68px] px-4 py-3.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition cursor-pointer ${
+                            active
+                              ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white shadow-[0_10px_22px_rgba(91,75,231,0.22)]'
+                              : 'bg-[#F8F7FE] dark:bg-[#191C34] border-[#E8E5F8] dark:border-[#2B2F52] text-[#1A1B2E] dark:text-[#F4F5FF] hover:border-[#5B4BE7]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                active
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-[#ECEAFE] dark:bg-[#25294C] text-[#4332C8] dark:text-[#B5ACFF]'
+                              }`}
+                            >
+                              <EnergyIcon id={opt.id} />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-sm font-extrabold leading-tight">
+                                {opt.label}
+                              </div>
+                              <div
+                                className={`text-xs font-medium mt-0.5 ${
+                                  active ? 'text-white/85' : 'text-[#646683] dark:text-[#9CA0C4]'
+                                }`}
+                              >
+                                {opt.description}
+                              </div>
+                            </div>
+                          </div>
+
+                          <span
+                            className={`text-[11px] font-extrabold tabular-nums shrink-0 ${
+                              active ? 'text-[#FFE484]' : 'text-[#5B4BE7] dark:text-[#B5ACFF]'
+                            }`}
+                          >
+                            {opt.windowLabel}
+                          </span>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Progressive Disclosure: Optional Exact Wake & Wind Down Adjustment */}
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('tap');
+                        setShowCustomTimes((v) => !v);
+                      }}
+                      data-testid="onboarding-toggle-custom-times"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5B4BE7] dark:text-[#B5ACFF] hover:underline cursor-pointer"
+                    >
+                      <span>Customize exact wake &amp; sleep times</span>
+                      {showCustomTimes ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+
+                    {showCustomTimes && (
+                      <div className="grid grid-cols-2 gap-2.5 pt-1">
+                        <div>
+                          <label
+                            htmlFor="onb-wake"
+                            className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#9E5B08] dark:text-[#F6C85F] mb-1"
+                          >
+                            <Sunrise className="w-3.5 h-3.5" />
+                            <span>Wake Up</span>
+                          </label>
+                          <input
+                            id="onb-wake"
+                            data-testid="onboarding-wake-input"
+                            type="time"
+                            value={formatMinutesToHHMM(draft.wakeMinutes)}
+                            onChange={(e) => {
+                              if (!e.target.value) return;
+                              applyWakeSleepUpdate(
+                                parseHHMMToMinutes(e.target.value),
+                                draft.sleepMinutes
+                              );
+                            }}
+                            className="w-full min-h-[42px] rounded-xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E6E2F8] dark:border-[#2E3258] px-3 text-sm font-extrabold tabular-nums outline-none focus:border-[#5B4BE7]"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="onb-sleep"
+                            className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#4332C8] dark:text-[#B5ACFF] mb-1"
+                          >
+                            <Moon className="w-3.5 h-3.5" />
+                            <span>Wind Down</span>
+                          </label>
+                          <input
+                            id="onb-sleep"
+                            data-testid="onboarding-sleep-input"
+                            type="time"
+                            value={formatMinutesToHHMM(draft.sleepMinutes)}
+                            onChange={(e) => {
+                              if (!e.target.value) return;
+                              applyWakeSleepUpdate(
+                                draft.wakeMinutes,
+                                parseHHMMToMinutes(e.target.value)
+                              );
+                            }}
+                            className="w-full min-h-[42px] rounded-xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E6E2F8] dark:border-[#2E3258] px-3 text-sm font-extrabold tabular-nums outline-none focus:border-[#5B4BE7]"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Pinned Bottom Thumb-Zone CTA */}
+                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    onClick={handleStepForward}
+                    data-testid="onboarding-continue-btn"
+                    className="w-full min-h-[52px] px-6 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(91,75,231,0.24)] transition cursor-pointer"
+                  >
+                    <span>Continue</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </motion.button>
+                </div>
+              </motion.section>
+            ) : step === 'boundaries' ? (
+              /* STEP 3 OF 5: PROTECT YOUR MEALS & RECHARGE (Dedicated spacious step!) */
+              <motion.section
+                key="step-boundaries"
+                data-testid="onboarding-step-boundaries"
+                initial={{ opacity: 0, x: 18 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -18 }}
+                transition={{ duration: 0.2, ease: EASE_PREMIUM }}
+                className="flex-1 min-h-0 flex flex-col"
+              >
+                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-5">
+                  <CharlieGuideHeader
+                    mood="thinking"
+                    message={stepGuideNote}
+                    testId="onboarding-charlie-bubble"
+                  />
+
+                  <div
+                    data-testid="onboarding-human-boundaries-list"
+                    className="space-y-2.5"
+                  >
+                    <div className="flex items-baseline justify-between text-xs font-bold text-[#6E708D] dark:text-[#9CA0C4] px-0.5">
+                      <span>Tap to toggle or adjust time</span>
+                      <span className="tabular-nums text-[#5B4BE7] dark:text-[#FBC94A]">
+                        {activeBoundaryCount} protected
+                      </span>
+                    </div>
+
+                    <div className="rounded-2xl border border-[#EAE7F8] dark:border-[#2A2E52] bg-[#FAF9FE] dark:bg-[#14162B] divide-y divide-[#ECEAF7] dark:divide-[#242849] overflow-hidden">
+                      {fuelAnchors.map((anchor) => (
+                        <div
+                          key={anchor.id}
+                          className="min-h-[52px] px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={anchor.enabled}
+                            data-testid={`onboarding-boundary-${anchor.id}`}
+                            onClick={() => toggleFuelAnchor(anchor.id)}
+                            className="flex-1 min-w-0 min-h-[38px] flex items-center gap-2 text-left cursor-pointer"
+                          >
+                            <span
+                              className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border transition ${
+                                anchor.enabled
+                                  ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white'
+                                  : 'bg-white dark:bg-[#1A1D36] border-[#D5D1EC] dark:border-[#363B66] text-transparent'
+                              }`}
+                            >
+                              <Check className="w-3 h-3" strokeWidth={3} />
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-[13px] font-bold truncate transition ${
+                                anchor.enabled
+                                  ? 'text-[#1A1B2E] dark:text-[#F4F5FF]'
+                                  : 'text-[#7A7C99] dark:text-[#8488AD]'
+                              }`}
+                            >
+                              <BoundaryIcon anchor={anchor} />
+                              <span className="truncate">{anchor.title}</span>
+                            </span>
+                          </button>
+
+                          {anchor.enabled ? (
+                            <input
+                              type="time"
+                              aria-label={`${anchor.title} time`}
+                              data-testid={`onboarding-boundary-time-${anchor.id}`}
+                              value={anchor.startTime}
+                              onChange={(e) => handleBoundaryTimeChange(anchor.id, e.target.value)}
+                              className="min-h-[34px] rounded-xl bg-white dark:bg-[#1D203C] border border-[#E2DFF5] dark:border-[#313660] px-2 text-[11.5px] font-extrabold text-[#4332C8] dark:text-[#DAD5FF] tabular-nums outline-none focus:border-[#5B4BE7] shrink-0"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => toggleFuelAnchor(anchor.id)}
+                              className="min-h-[34px] px-3 rounded-xl text-xs font-bold text-[#5B4BE7] dark:text-[#B5ACFF] hover:bg-[#ECEAFE] dark:hover:bg-[#23274A] transition cursor-pointer shrink-0"
+                            >
+                              Add
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Pinned Bottom Thumb-Zone CTA */}
+                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    onClick={handleStepForward}
+                    data-testid="onboarding-continue-btn"
+                    className="w-full min-h-[52px] px-6 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(91,75,231,0.24)] transition cursor-pointer"
+                  >
+                    <span>Continue</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </motion.button>
+                </div>
+              </motion.section>
+            ) : step === 'focus' ? (
+              /* STEP 4 OF 5: ADD YOUR OWN TASK(S) — Zero ghost tasks, full Edit & Delete */
+              <motion.section
+                key="step-focus"
+                data-testid="onboarding-step-focus"
+                initial={{ opacity: 0, x: 18 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -18 }}
+                transition={{ duration: 0.2, ease: EASE_PREMIUM }}
+                className="flex-1 min-h-0 flex flex-col"
+              >
+                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-5">
+                  <CharlieGuideHeader
+                    mood="excited"
+                    message={stepGuideNote}
+                    testId="onboarding-charlie-bubble"
+                  />
+
+                  {/* Prominent Direct Task Input */}
+                  <form onSubmit={handleAddCustomTask} className="space-y-2.5">
+                    <div className="flex gap-2">
+                      <input
+                        id="onboarding-custom-task"
+                        data-testid="onboarding-custom-task-input"
+                        type="text"
+                        value={customTitle}
+                        onChange={(e) => setCustomTitle(e.target.value)}
+                        placeholder="Write your task…"
+                        className="flex-1 min-w-0 min-h-[48px] rounded-2xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E4E0F7] dark:border-[#2E3258] focus:border-[#5B4BE7] px-4 text-sm font-semibold outline-none transition"
+                      />
+                      <select
+                        aria-label="Task duration"
+                        value={customDuration}
+                        onChange={(e) => setCustomDuration(Number(e.target.value))}
+                        className="min-h-[48px] rounded-2xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E4E0F7] dark:border-[#2E3258] px-2.5 text-xs font-extrabold outline-none cursor-pointer shrink-0"
+                      >
+                        <option value={30}>30m</option>
+                        <option value={45}>45m</option>
+                        <option value={60}>1h</option>
+                        <option value={90}>1.5h</option>
+                      </select>
+                      <button
+                        type="submit"
+                        data-testid="onboarding-add-custom-btn"
+                        className="min-h-[48px] px-4 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-xs font-extrabold shrink-0 cursor-pointer transition whitespace-nowrap"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* User's Own Added Tasks (Editable & Truly Deletable) */}
+                  {draft.tasks.length > 0 && (
+                    <div data-testid="onboarding-added-tasks" className="space-y-2">
+                      {draft.tasks.map((task) =>
+                        editingTaskId === task.id ? (
+                          <form
+                            key={task.id}
+                            onSubmit={commitEditingTask}
+                            className="rounded-2xl bg-[#F4F2FF] dark:bg-[#1F2244] border border-[#5B4BE7] p-2.5 flex items-center gap-2"
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              aria-label="Edit task title"
+                              data-testid={`onboarding-edit-input-${task.id}`}
+                              value={editTitleValue}
+                              onChange={(e) => setEditTitleValue(e.target.value)}
+                              className="flex-1 min-w-0 min-h-[36px] rounded-xl bg-white dark:bg-[#121428] border border-[#DDD8F6] dark:border-[#343866] px-2.5 text-xs font-bold outline-none"
+                            />
+                            <select
+                              aria-label="Edit task duration"
+                              value={editDurationValue}
+                              onChange={(e) => setEditDurationValue(Number(e.target.value))}
+                              className="min-h-[36px] rounded-xl bg-white dark:bg-[#121428] border border-[#DDD8F6] dark:border-[#343866] px-2 text-xs font-bold outline-none"
+                            >
+                              <option value={30}>30m</option>
+                              <option value={45}>45m</option>
+                              <option value={60}>1h</option>
+                              <option value={90}>1.5h</option>
+                            </select>
+                            <button
+                              type="submit"
+                              data-testid={`onboarding-save-edit-${task.id}`}
+                              className="min-h-[36px] px-3 rounded-xl bg-[#5B4BE7] text-white text-xs font-extrabold cursor-pointer shrink-0"
+                            >
+                              Save
+                            </button>
+                          </form>
+                        ) : (
+                          <div
+                            key={task.id}
+                            data-testid={`onboarding-task-item-${task.id}`}
+                            className="rounded-2xl bg-[#5B4BE7] text-white px-4 py-3 flex items-center justify-between gap-2.5 shadow-sm"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-extrabold truncate">{task.title}</div>
+                              <div className="text-[11px] font-bold text-[#FFE484] inline-flex items-center gap-1 mt-0.5">
+                                <Clock className="w-3 h-3" />
+                                <span>{formatDurationHuman(task.estimateMinutes)}</span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startEditingTask(task.id, task.title, task.estimateMinutes)
+                                }
+                                aria-label={`Edit ${task.title}`}
+                                data-testid={`onboarding-edit-task-${task.id}`}
+                                className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTask(task.id)}
+                                aria-label={`Delete ${task.title}`}
+                                data-testid={`onboarding-delete-task-${task.id}`}
+                                className="w-8 h-8 rounded-xl bg-white/15 hover:bg-[#EF4444] text-white flex items-center justify-center transition cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  )}
+
+                  {/* Just 3 Quiet Optional Quick Ideas (Never auto-added) */}
+                  <div className="space-y-2">
+                    <span className="block text-xs font-bold text-[#6E708D] dark:text-[#9CA0C4] px-0.5">
+                      Or tap a quick idea (optional)
+                    </span>
+                    <div className="space-y-2">
+                      {tailoredStarters.map((starter) => {
+                        const active = draft.tasks.some(
+                          (t) => t.title.toLowerCase() === starter.title.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={starter.id}
+                            type="button"
+                            onClick={() => toggleStarterIdea(starter)}
+                            data-testid={`onboarding-starter-${starter.id}`}
+                            className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                              active
+                                ? 'bg-[#ECE9FF] dark:bg-[#272454] border-[#5B4BE7] text-[#2F219E] dark:text-white'
+                                : 'bg-[#FAF9FE] dark:bg-[#191C34] border-[#E8E5F8] dark:border-[#2E3258] text-[#1A1B2E] dark:text-[#F4F5FF] hover:border-[#5B4BE7]'
+                            }`}
+                          >
+                            <span className="text-xs sm:text-[13px] font-bold truncate">
+                              {starter.title}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#6E708D] dark:text-[#9CA0C4] shrink-0">
+                              <span>{starter.durationMinutes}m</span>
+                              {active ? (
+                                <Check
+                                  className="w-3.5 h-3.5 text-[#5B4BE7] dark:text-[#FBC94A]"
+                                  strokeWidth={3}
+                                />
+                              ) : (
+                                <Plus className="w-3.5 h-3.5" />
+                              )}
+                            </span>
                           </button>
                         );
                       })}
                     </div>
-
-                    <button
-                      type="submit"
-                      disabled={!customTitle.trim()}
-                      className="min-h-[36px] px-3.5 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] disabled:opacity-45 text-white text-xs font-extrabold inline-flex items-center gap-1 shrink-0 transition cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add Task</span>
-                    </button>
-                  </div>
-                </form>
-
-                {/* User's Added Tasks List */}
-                {draft.tasks.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-extrabold text-[#1A1B2E]">
-                      In your plan ({draft.tasks.length})
-                    </div>
-                    {draft.tasks.map((task, idx) => (
-                      <div
-                        key={task.id}
-                        className="rounded-2xl bg-white border border-[#E4DFF8] p-3 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="w-6 h-6 rounded-lg bg-[#FBC94A] text-[#1A1B2E] text-xs font-extrabold flex items-center justify-center shrink-0">
-                              {idx + 1}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-sm font-extrabold text-[#1A1B2E] truncate">
-                                {task.title}
-                              </div>
-                              <div className="text-[11px] font-semibold text-[#5B4BE7] tabular-nums">
-                                {task.scheduledDateKey === tomorrowKey
-                                  ? 'Tomorrow'
-                                  : task.scheduledDateKey && task.scheduledDateKey !== todayKey
-                                    ? task.scheduledDateKey
-                                    : 'Today'}{' '}
-                                ·{' '}
-                                {task.preferredStartTime
-                                  ? formatMinutesTo12h(parseHHMMToMinutes(task.preferredStartTime))
-                                  : 'Auto-placed'}{' '}
-                                · {formatDurationHuman(task.estimateMinutes)}
-                              </div>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTask(task.id)}
-                            aria-label={`Remove ${task.title}`}
-                            className="w-8 h-8 rounded-full text-[#8B8DA8] hover:text-[#C63636] hover:bg-[#FDECEC] flex items-center justify-center shrink-0 transition cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        {/* Inline Quick Edit of Start Time & Duration */}
-                        <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
-                          <div className="flex items-center gap-1">
-                            {DURATION_CHOICES.map((mins) => (
-                              <button
-                                key={mins}
-                                type="button"
-                                onClick={() =>
-                                  handleUpdateTaskField(task.id, { estimateMinutes: mins })
-                                }
-                                className={`min-h-[28px] px-2 rounded-lg text-[11px] font-bold tabular-nums transition cursor-pointer ${
-                                  task.estimateMinutes === mins
-                                    ? 'bg-[#5B4BE7] text-white'
-                                    : 'bg-[#F4F3FB] text-[#52546E]'
-                                }`}
-                              >
-                                {formatDurationHuman(mins)}
-                              </button>
-                            ))}
-                          </div>
-                          <TimePicker12h
-                            value={task.preferredStartTime || '09:00'}
-                            onChange={(nextHHMM) =>
-                              handleUpdateTaskField(task.id, {
-                                preferredStartTime: nextHHMM,
-                              })
-                            }
-                            ariaLabelPrefix={`Start time for ${task.title}`}
-                            compact
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Optional Personalized Recommendations */}
-                <div className="space-y-2">
-                  <div className="text-xs font-extrabold text-[#6A6C89]">
-                    Need inspiration? Optional ideas for {activePreset.label}
-                  </div>
-                  <div className="space-y-1.5">
-                    {activePreset.starterTaskIdeas.map((idea) => {
-                      const picked = draft.tasks.some(
-                        (t) => t.title.toLowerCase() === idea.title.toLowerCase()
-                      );
-                      return (
-                        <button
-                          key={idea.title}
-                          type="button"
-                          onClick={() => handleToggleIdea(idea)}
-                          className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left transition cursor-pointer ${
-                            picked
-                              ? 'bg-[#F4F1FF] border-[#5B4BE7]'
-                              : 'bg-white border-[#ECE9FA] hover:border-[#CFC8FA]'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-extrabold text-[#1A1B2E] truncate">
-                              {idea.title}
-                            </div>
-                            <div className="text-[11px] font-semibold text-[#6A6C89]">
-                              {formatDurationHuman(idea.estimateMinutes)}
-                            </div>
-                          </div>
-                          <span
-                            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
-                              picked
-                                ? 'bg-[#5B4BE7] text-white'
-                                : 'bg-[#F2F0FB] text-[#6A6C89]'
-                            }`}
-                          >
-                            {picked ? (
-                              <Check className="w-3.5 h-3.5" strokeWidth={3} />
-                            ) : (
-                              <Plus className="w-3.5 h-3.5" />
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
                   </div>
                 </div>
-              </motion.div>
+
+                {/* Pinned Bottom Thumb-Zone CTA */}
+                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    onClick={handleStepForward}
+                    data-testid="onboarding-see-day-btn"
+                    className="w-full min-h-[52px] px-6 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(91,75,231,0.24)] transition cursor-pointer"
+                  >
+                    <span>See My Calm Day</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </motion.button>
+                </div>
+              </motion.section>
+            ) : (
+              /* STEP 5 OF 5: CELEBRATION + HONEST EDITABLE DAY SUMMARY + SAVE PROGRESS */
+              <motion.section
+                key="step-celebrate"
+                data-testid="onboarding-step-timeline"
+                initial={{ opacity: 0, scale: 0.97 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, x: -18 }}
+                transition={{ duration: 0.22, ease: EASE_PREMIUM }}
+                className="flex-1 min-h-0 flex flex-col"
+              >
+                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-4">
+                  <CharlieGuideHeader
+                    mood="celebrating"
+                    message={stepGuideNote}
+                    testId="onboarding-charlie-bubble"
+                  />
+
+                  {/* Clean Chronological Preview of ONLY what the user chose */}
+                  <div
+                    data-testid="onboarding-timeline-preview"
+                    className="rounded-2xl bg-[#FAF9FE] dark:bg-[#161932] border border-[#E8E5F8] dark:border-[#2C3056] p-3.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-bold text-[#9E5B08] dark:text-[#F6C85F] px-0.5">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Sunrise className="w-3.5 h-3.5" />
+                        <span>Wake Up</span>
+                      </span>
+                      <span className="tabular-nums">{formatMinutesTo12h(draft.wakeMinutes)}</span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {previewTimelineItems.map((item) =>
+                        item.kind === 'boundary' ? (
+                          <div
+                            key={item.id}
+                            className="rounded-xl px-3 py-1.5 bg-[#F1EEFF] dark:bg-[#22204A] border border-[#DDD7FA] dark:border-[#36326E] flex items-center justify-between gap-2 text-[#33279B] dark:text-[#DAD5FF]"
+                          >
+                            <span className="text-xs font-bold truncate">{item.title}</span>
+                            <span className="text-[11px] font-bold tabular-nums opacity-85 shrink-0">
+                              {formatMinutesTo12h(item.startMinutes)}
+                            </span>
+                          </div>
+                        ) : editingTaskId === item.id ? (
+                          <form
+                            key={item.id}
+                            onSubmit={commitEditingTask}
+                            className="rounded-xl bg-white dark:bg-[#13152A] border border-[#5B4BE7] p-2 flex items-center gap-1.5"
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              aria-label="Edit task title"
+                              value={editTitleValue}
+                              onChange={(e) => setEditTitleValue(e.target.value)}
+                              className="flex-1 min-w-0 min-h-[34px] rounded-lg bg-[#F8F7FE] dark:bg-[#1C1F3B] px-2 text-xs font-bold outline-none"
+                            />
+                            <button
+                              type="submit"
+                              className="min-h-[34px] px-2.5 rounded-lg bg-[#5B4BE7] text-white text-xs font-extrabold cursor-pointer"
+                            >
+                              Save
+                            </button>
+                          </form>
+                        ) : (
+                          <div
+                            key={item.id}
+                            data-testid={`onboarding-preview-task-${item.id}`}
+                            className="rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#5B4BE7] text-white shadow-sm"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11px] font-bold tabular-nums text-[#FFE484]">
+                                {item.isTomorrow ? 'Tomorrow · ' : ''}
+                                {formatMinutesTo12h(item.startMinutes)} –{' '}
+                                {formatMinutesTo12h(item.endMinutes)}
+                              </div>
+                              <div className="text-sm font-extrabold truncate">{item.title}</div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startEditingTask(item.id, item.title, item.estimateMinutes)
+                                }
+                                aria-label={`Edit ${item.title}`}
+                                className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTask(item.id)}
+                                aria-label={`Delete ${item.title}`}
+                                data-testid={`onboarding-preview-delete-${item.id}`}
+                                className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-[#EF4444] transition cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      )}
+                    </div>
+
+                    {draft.tasks.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setStep('focus')}
+                        className="w-full py-2 rounded-xl border border-dashed border-[#D6D0F5] dark:border-[#343866] text-xs font-bold text-[#5B4BE7] dark:text-[#B5ACFF] hover:bg-[#F3F0FF] dark:hover:bg-[#1E2144] inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add a focus task (or start clean)</span>
+                      </button>
+                    )}
+
+                    <div className="flex items-center justify-between text-[11px] font-bold text-[#4332C8] dark:text-[#B5ACFF] px-0.5 pt-0.5">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Moon className="w-3.5 h-3.5" />
+                        <span>Wind Down &amp; Sleep</span>
+                      </span>
+                      <span className="tabular-nums">
+                        {formatMinutesTo12h(draft.sleepMinutes)}
+                        {sleepsPastMidnight ? ' · Next day' : ''}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Pinned Bottom Golden Launch CTA + Founding Cohort Pass Note */}
+                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0 space-y-2">
+                  {isSignedIn && authError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl bg-[#FEF2F2] dark:bg-[#2A151B] border border-[#FECACA] dark:border-[#5E2231] px-3.5 py-2.5 text-xs font-semibold text-[#B91C1C] dark:text-[#FCA5A5] space-y-2"
+                    >
+                      <p>{authError}</p>
+                      <button
+                        type="button"
+                        onClick={() => onStartLocally(buildFinalDraft(), { forceLocal: true })}
+                        className="text-[#5B4BE7] dark:text-[#B5ACFF] font-extrabold underline cursor-pointer"
+                      >
+                        Continue on this device instead
+                      </button>
+                    </div>
+                  )}
+                  <motion.button
+                    type="button"
+                    whileTap={signingIn ? undefined : { scale: 0.98 }}
+                    disabled={signingIn}
+                    onClick={handleFinishAction}
+                    data-testid="onboarding-open-timeline-btn"
+                    className="w-full min-h-[54px] px-6 rounded-2xl bg-[#FBC94A] hover:bg-[#F5BE32] disabled:opacity-60 disabled:cursor-wait text-[#151628] border-b-[3px] border-[#D49D1F] text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>
+                      {isSignedIn
+                        ? signingIn
+                          ? 'Opening your timeline…'
+                          : 'Open My Timeline'
+                        : 'Claim Free Founding Access'}
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </motion.button>
+                  <p className="text-center text-[11px] font-bold text-[#6E708D] dark:text-[#9CA0C4]">
+                    Prioritize Beta · Founding Cohort (50 Spots) — Pro unlocked for life
+                  </p>
+                </div>
+              </motion.section>
             )}
           </AnimatePresence>
         </div>
-      </div>
 
-      {/* Sticky Bottom Thumb-Zone Primary Action Bar */}
-      <div className="shrink-0 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] bg-linear-to-t from-[#F7F6FF] via-[#F7F6FF] to-[#F7F6FF]/85">
-        <div className="max-w-xl mx-auto space-y-2">
-          {stepIndex < STEP_ORDER.length - 1 ? (
-            <button
-              type="button"
-              onClick={() => setStepIndex((i) => Math.min(STEP_ORDER.length - 1, i + 1))}
-              className="w-full min-h-[52px] rounded-2xl bg-[#5B4BE7] hover:bg-[#4B3CD6] active:scale-[0.98] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#5B4BE7]/25 transition cursor-pointer"
-            >
-              <span>{step === 'welcome' ? 'Get Started' : 'Continue'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={submitting || signingIn}
-              onClick={handlePrimaryFinishClick}
-              className="w-full min-h-[52px] rounded-2xl bg-[#5B4BE7] hover:bg-[#4B3CD6] active:scale-[0.98] disabled:opacity-60 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#5B4BE7]/25 transition cursor-pointer"
-            >
-              <span>{submitting ? 'Saving Your Day...' : 'Save My Day Plan'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          )}
-
-          {step === 'welcome' && !isSignedIn && !onCancelReplay && (
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={() => void onSignInExisting()}
-              className="w-full py-1 text-center text-xs font-bold text-[#5B4BE7] hover:underline cursor-pointer"
-            >
-              {signingIn ? 'Signing in...' : 'Already have an account? Sign in with Google'}
-            </button>
-          )}
+        {/* Desktop Live Preview Companion Column */}
+        <div className="hidden lg:block lg:col-span-5">
+          <OnboardingDesktopPreview
+            stepIndex={activeStepIdx}
+            draft={draft}
+            wakeLabel={formatMinutesTo12h(draft.wakeMinutes)}
+            sleepLabel={formatMinutesTo12h(draft.sleepMinutes)}
+            openHoursLabel={rhythmMetrics.awakeHoursLabel}
+            charlieMood={stepMood}
+            charlieNote={stepGuideNote}
+          />
         </div>
-      </div>
+      </main>
 
-      {/* Deferred Login Gate: Shown ONLY when it is time to save the user's custom plan */}
-      <BottomSheet
-        open={saveGateOpen}
-        onClose={() => setSaveGateOpen(false)}
-        title="Sign in to save your plan"
-        subtitle="Sign in with Google to save your timeline, alarms, and progress."
-      >
-        <div className="space-y-3">
-          {authError && (
-            <div
-              role="alert"
-              className="rounded-2xl bg-[#FDECEC] border border-[#F8BABA] px-3.5 py-2.5 text-xs font-bold text-[#9C2B2B]"
-            >
-              {authError}
-            </div>
-          )}
-
-          <div className="rounded-2xl bg-[#F6F4FF] border border-[#E4DFFA] p-3.5 flex items-start gap-3">
-            <ShieldCheck className="w-5 h-5 text-[#5B4BE7] shrink-0 mt-0.5" />
-            <div className="text-xs text-[#52546E] leading-relaxed">
-              Your schedule, reminders, and daily rhythm stay private and synced across your
-              devices whenever you sign in.
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={submitting || signingIn}
-            onClick={() => void handleFinishGoogle()}
-            className="w-full min-h-[50px] rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] disabled:opacity-60 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md shadow-[#5B4BE7]/25 transition cursor-pointer"
-          >
-            <span>{submitting || signingIn ? 'Signing in & Saving...' : 'Continue with Google'}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            disabled={submitting || signingIn}
-            onClick={handleFinishLocal}
-            className="w-full min-h-[44px] rounded-2xl bg-[#F4F3FB] hover:bg-[#EAE7F8] text-[#52546E] text-xs font-extrabold transition cursor-pointer"
-          >
-            Continue on this device only
-          </button>
-        </div>
-      </BottomSheet>
+      {/* Post-Onboarding Save Progress Sign-In Pop-up Modal */}
+      <OnboardingSaveProgressModal
+        open={showSaveModal}
+        signingIn={signingIn}
+        authError={authError}
+        hasEmailAuth={Boolean(onSaveWithEmailPassword)}
+        onClose={() => setShowSaveModal(false)}
+        onSaveWithGoogle={handleGoogleSave}
+        onSaveWithFacebook={onSaveWithFacebook ? handleFacebookSave : undefined}
+        onSaveWithEmail={handleEmailSave}
+        onForgotPassword={onForgotPassword}
+        onContinueWithoutAccount={handleContinueLocally}
+      />
     </div>
   );
 };

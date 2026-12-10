@@ -97,6 +97,8 @@ export type AlarmSoundStyle =
   | 'CHIME'
   | 'PULSE';
 
+export type TimelineItemType = 'anchor' | 'routine' | 'task';
+
 export type RoutineCategory =
   | 'WORKOUT'
   | 'DEEP_WORK'
@@ -107,18 +109,27 @@ export type RoutineCategory =
   | 'MEETING'
   | 'OTHER';
 
+export interface RoutineDayOverride {
+  startMinutes: number; // 0..1435 from local midnight
+  durationMinutes?: number; // 10..480
+}
+
 export interface RoutineSlot {
   id: string;
   title: string;
   kind: 'TASK' | 'EVENT';
+  itemType?: TimelineItemType;
   category: RoutineCategory;
-  startMinutes: number; // 0..1435 from local midnight
-  durationMinutes: number; // 10..480
+  startMinutes: number; // 0..1435 from local midnight (default time)
+  durationMinutes: number; // 10..480 (default duration)
   daysOfWeek: number[]; // 0=Sun..6=Sat
+  dayOverrides?: Record<number, RoutineDayOverride>; // Per-weekday custom start time / duration
+  excludedDates?: string[]; // Specific YYYY-MM-DD dates skipped without deleting the routine
   alarmEnabled: boolean;
   warnBeforeMinutes: number; // 0, 5, 10
   isActive: boolean;
   sortOrder: number;
+  prepSteps?: string[];
 }
 
 export type PlanTier = 'FREE' | 'PRO';
@@ -128,6 +139,8 @@ export interface UserSettings {
   uid: string;
   email: string;
   displayName: string;
+  bio?: string;
+  avatarUrl?: string;
   careerTitle?: string;
   hobbies?: string[];
   likes?: string[];
@@ -193,6 +206,7 @@ export interface Task {
 export interface FixedEvent {
   id: string;
   title: string;
+  itemType?: TimelineItemType;
   category: EventCategory;
   startAt: string; // ISO string
   endAt: string; // ISO string
@@ -301,6 +315,8 @@ export interface Habit {
   targetPerDay: number;
   daysOfWeek: number[]; // 0=Sun..6=Sat
   reminderMinutes: number | null;
+  durationMinutes?: number | null;
+  goalDays?: number | null;
   isActive: boolean;
   sortOrder: number;
 }

@@ -159,6 +159,8 @@ export function renderRobotsTxt(origin: string): string {
     'Allow: /terms',
     'Allow: /delete-account',
     'Disallow: /api/',
+    'Disallow: /founder',
+    'Disallow: /admin/',
     'Disallow: /healthz',
     'Disallow: /readyz',
     '',
@@ -170,6 +172,7 @@ export function renderRobotsTxt(origin: string): string {
 export function renderSitemapXml(origin: string): string {
   const routes: Array<{ path: string; changefreq: string; priority: string }> = [
     { path: '/', changefreq: 'weekly', priority: '1.0' },
+    { path: '/app', changefreq: 'weekly', priority: '0.9' },
     { path: '/privacy', changefreq: 'monthly', priority: '0.4' },
     { path: '/terms', changefreq: 'monthly', priority: '0.4' },
     { path: '/delete-account', changefreq: 'monthly', priority: '0.3' },
@@ -214,7 +217,7 @@ export function injectCanonicalHtmlMetadata(
 ): string {
   const cleanPath = sanitizeRedirectPath(pathname).split('?')[0] || '/';
   const canonicalHref = escapeHtmlAttr(`${origin}${cleanPath}`);
-  const socialImageHref = escapeHtmlAttr(`${origin}/pwa-512x512.png`);
+  const socialImageHref = escapeHtmlAttr(`${origin}/og-preview.jpg`);
 
   const tags = [
     `    <link rel="canonical" href="${canonicalHref}" />`,
@@ -244,7 +247,7 @@ export function registerWebStandardRoutes(
     options.securityContact?.trim() ||
     process.env.SECURITY_CONTACT_EMAIL?.trim() ||
     process.env.VAPID_SUBJECT?.trim() ||
-    'mailto:security@prioritize.day';
+    'mailto:useprioritize@gmail.com';
 
   app.get('/robots.txt', (req, res) => {
     const origin = resolveCanonicalOrigin(options.appUrl, req);

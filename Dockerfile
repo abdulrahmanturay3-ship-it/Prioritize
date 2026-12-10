@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # ==============================================================================
-# Prioritize 2.0 — Production Multi-Stage Container (Cloud Run)
+# Prioritize — Production Multi-Stage Container (Cloud Run)
 #
 # Runtime choice: Node.js 22 LTS (node:22-bookworm-slim, supported through Apr 2027).
 # Node 20 is EOL (Apr 2026) and is NOT used. Node 22 matches the project's verified
@@ -22,6 +22,7 @@ RUN bun install --frozen-lockfile
 COPY index.html tsconfig.json vite.config.ts server.ts firebase-applet-config.json ./
 COPY public ./public
 COPY src ./src
+COPY server ./server
 COPY drizzle ./drizzle
 COPY scripts ./scripts
 

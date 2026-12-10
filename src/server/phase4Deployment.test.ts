@@ -149,8 +149,8 @@ describe('Phase 04 — Web Standards, Canonical Metadata & Production CSP', () =
     const injected = injectCanonicalHtmlMetadata(sampleHtml, origin, '/upcoming');
     assert.ok(injected.includes(`<link rel="canonical" href="${origin}/upcoming" />`));
     assert.ok(injected.includes(`<meta property="og:url" content="${origin}/upcoming" />`));
-    assert.ok(injected.includes(`<meta property="og:image" content="${origin}/pwa-512x512.png" />`));
-    assert.ok(injected.includes(`<meta name="twitter:image" content="${origin}/pwa-512x512.png" />`));
+    assert.ok(injected.includes(`<meta property="og:image" content="${origin}/og-preview.jpg" />`));
+    assert.ok(injected.includes(`<meta name="twitter:image" content="${origin}/og-preview.jpg" />`));
   });
 
   it('parses ENFORCE_HTTPS and CANONICAL_HOST_REDIRECT cleanly in envConfig', () => {
@@ -203,10 +203,10 @@ describe('Phase 04 — Web Standards, Canonical Metadata & Production CSP', () =
 
     app.get('/manifest.webmanifest', (_req, res) => {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.json({ name: 'Prioritize 2.0', display: 'standalone' });
+      res.json({ name: 'Prioritize', display: 'standalone' });
     });
 
-    const sampleSpaHtml = `<!doctype html><html><head><title>Prioritize 2.0</title><script type="application/ld+json">{"@type":"WebApplication"}</script></head><body><div id="root"></div></body></html>`;
+    const sampleSpaHtml = `<!doctype html><html><head><title>Prioritize</title><script type="application/ld+json">{"@type":"WebApplication"}</script></head><body><div id="root"></div></body></html>`;
     app.get('*', (req, res) => {
       if (isStaticAssetRequestPath(req.path)) {
         return res.status(404).json({ error: 'Asset not found' });

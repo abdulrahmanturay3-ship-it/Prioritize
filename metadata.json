@@ -1,6 +1,6 @@
 {
-  "name": "Prioritize 2.0",
-  "description": "Personal-first adaptive task scheduling and explainable plan recovery PWA.",
+  "name": "Prioritize",
+  "description": "Turn messy, overwhelming days into one calm, visual timeline. Built to balance work, school, business, and life.",
   "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

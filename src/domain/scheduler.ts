@@ -22,6 +22,16 @@ export function priorityWeight(priority: Priority): number {
   }
 }
 
+export function isValidIanaTimezone(tz: string | undefined | null): tz is string {
+  if (!tz || typeof tz !== 'string' || !tz.trim()) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz.trim() }).format(0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function formatLocalDateKey(ms: number): string {
   const d = new Date(ms);
   const y = d.getFullYear();
@@ -30,15 +40,80 @@ export function formatLocalDateKey(ms: number): string {
   return `${y}-${m}-${day}`;
 }
 
+export function formatDateKeyInTimezone(ms: number, ianaTimezone?: string): string {
+  if (!isValidIanaTimezone(ianaTimezone)) {
+    return formatLocalDateKey(ms);
+  }
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: ianaTimezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(ms));
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const d = parts.find((p) => p.type === 'day')?.value;
+  return y && m && d ? `${y}-${m}-${d}` : formatLocalDateKey(ms);
+}
+
 export function dateKeyToDayStartMs(dateKey: string): number {
   const [y, m, d] = dateKey.split('-').map(Number);
   return new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
 }
 
+/**
+ * Computes the exact UTC epoch millisecond corresponding to 00:00:00 wall-clock
+ * on `dateKey` (`YYYY-MM-DD`) in `ianaTimezone`. Uses 2-pass convergence so DST
+ * spring-forward/fall-back boundaries resolve accurately.
+ */
+export function zonedDateKeyToDayStartMs(dateKey: string, ianaTimezone?: string): number {
+  if (!isValidIanaTimezone(ianaTimezone)) {
+    return dateKeyToDayStartMs(dateKey);
+  }
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
+    return dateKeyToDayStartMs(dateKey);
+  }
+  const desiredUtcWallMs = Date.UTC(y, m - 1, d, 0, 0, 0, 0);
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: ianaTimezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+
+  const wallMsAt = (epochMs: number): number => {
+    const parts = fmt.formatToParts(new Date(epochMs));
+    const py = Number(parts.find((p) => p.type === 'year')?.value ?? y);
+    const pm = Number(parts.find((p) => p.type === 'month')?.value ?? m);
+    const pd = Number(parts.find((p) => p.type === 'day')?.value ?? d);
+    const phRaw = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+    const ph = phRaw === 24 ? 0 : phRaw;
+    const pmin = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+    const psec = Number(parts.find((p) => p.type === 'second')?.value ?? 0);
+    return Date.UTC(py, pm - 1, pd, ph, pmin, psec, 0);
+  };
+
+  let candidate = desiredUtcWallMs;
+  for (let i = 0; i < 3; i++) {
+    const diff = wallMsAt(candidate) - desiredUtcWallMs;
+    if (diff === 0) break;
+    candidate -= diff;
+  }
+  return candidate;
+}
+
 export function addDaysToDateKey(dateKey: string, days: number): string {
-  const start = new Date(dateKeyToDayStartMs(dateKey));
-  start.setDate(start.getDate() + days);
-  return formatLocalDateKey(start.getTime());
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + days, 12, 0, 0, 0));
+  const ny = next.getUTCFullYear();
+  const nm = String(next.getUTCMonth() + 1).padStart(2, '0');
+  const nd = String(next.getUTCDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
 }
 
 export function formatTimeShort(isoOrMs: string | number): string {
@@ -48,6 +123,25 @@ export function formatTimeShort(isoOrMs: string | number): string {
   const suffix = h24 >= 12 ? 'PM' : 'AM';
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
   return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
+export function formatTimeShortInTimezone(
+  isoOrMs: string | number,
+  ianaTimezone?: string
+): string {
+  if (!isValidIanaTimezone(ianaTimezone)) {
+    return formatTimeShort(isoOrMs);
+  }
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: ianaTimezone,
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(new Date(isoOrMs));
+  const h = parts.find((p) => p.type === 'hour')?.value ?? '12';
+  const m = parts.find((p) => p.type === 'minute')?.value ?? '00';
+  const period = (parts.find((p) => p.type === 'dayPeriod')?.value ?? 'AM').toUpperCase();
+  return `${h}:${m} ${period}`;
 }
 
 export function formatMinutesAsClock(totalMinutes: number): string {
@@ -85,9 +179,10 @@ export function hasTimeOverlap(
 export function resolveWorkingWindow(
   dateKey: string,
   settings: Pick<UserSettings, 'workStartMinutes' | 'workEndMinutes'>,
-  extendEndMinutes = 0
+  extendEndMinutes = 0,
+  timezone?: string
 ): TimeInterval {
-  const dayStart = dateKeyToDayStartMs(dateKey);
+  const dayStart = zonedDateKeyToDayStartMs(dateKey, timezone);
   const startMs = dayStart + settings.workStartMinutes * MS_PER_MIN;
   const endMs = dayStart + (settings.workEndMinutes + extendEndMinutes) * MS_PER_MIN;
   return { startMs, endMs: Math.max(startMs, endMs) };
@@ -212,9 +307,10 @@ export function computeDayCapacity(
   settings: Pick<UserSettings, 'workStartMinutes' | 'workEndMinutes' | 'bufferMinutes'>,
   events: FixedEvent[],
   blocks: ScheduleBlock[],
-  unscheduledTodayTasks: Task[] = []
+  unscheduledTodayTasks: Task[] = [],
+  timezone?: string
 ): DayCapacitySummary {
-  const win = resolveWorkingWindow(dateKey, settings);
+  const win = resolveWorkingWindow(dateKey, settings, 0, timezone);
   const workWindowMinutes = Math.round((win.endMs - win.startMs) / MS_PER_MIN);
 
   const dayEvents = events.filter((e) => {
@@ -250,7 +346,7 @@ export function computeDayCapacity(
 
   const dayBlocks = blocks.filter((b) => {
     if (b.status === 'CANCELLED' || b.status === 'MISSED') return false;
-    return formatLocalDateKey(new Date(b.startAt).getTime()) === dateKey;
+    return formatDateKeyInTimezone(new Date(b.startAt).getTime(), timezone) === dateKey;
   });
 
   const plannedBlockMinutes = dayBlocks.reduce((acc, b) => {
@@ -288,6 +384,7 @@ export interface ScheduleTasksInput {
   allowSplitOverride?: boolean;
   extendEndMinutes?: number;
   waiveBuffer?: boolean;
+  timezone?: string;
 }
 
 export interface ScheduleTasksResult {
@@ -297,18 +394,23 @@ export interface ScheduleTasksResult {
   openWindowsBefore: TimeInterval[];
 }
 
-function getDeadlineMs(task: Task, dateKey: string, settings: UserSettings): number | null {
+function getDeadlineMs(
+  task: Task,
+  dateKey: string,
+  settings: UserSettings,
+  timezone?: string
+): number | null {
   if (task.deadlineKind === 'HARD_INSTANT' && task.dueAt) {
     return new Date(task.dueAt).getTime();
   }
   if (task.deadlineKind === 'LOCAL_DATE_EOD' && task.dueLocalDate) {
-    return resolveWorkingWindow(task.dueLocalDate, settings).endMs;
+    return resolveWorkingWindow(task.dueLocalDate, settings, 0, timezone).endMs;
   }
   if (task.dueAt) {
     return new Date(task.dueAt).getTime();
   }
   if (task.dueLocalDate === dateKey) {
-    return resolveWorkingWindow(dateKey, settings).endMs;
+    return resolveWorkingWindow(dateKey, settings, 0, timezone).endMs;
   }
   return null;
 }
@@ -327,11 +429,12 @@ export function scheduleTasksEDF(input: ScheduleTasksInput): ScheduleTasksResult
     allowSplitOverride = false,
     extendEndMinutes = 0,
     waiveBuffer = false,
+    timezone,
   } = input;
 
-  const win = resolveWorkingWindow(dateKey, settings, extendEndMinutes);
+  const win = resolveWorkingWindow(dateKey, settings, extendEndMinutes, timezone);
   const effectiveStart =
-    formatLocalDateKey(nowMs) === dateKey
+    formatDateKeyInTimezone(nowMs, timezone) === dateKey
       ? Math.max(win.startMs, roundUpTo5Min(nowMs))
       : win.startMs;
 
@@ -365,7 +468,7 @@ export function scheduleTasksEDF(input: ScheduleTasksInput): ScheduleTasksResult
     if (task.remainingMinutes <= 0 || task.status === 'COMPLETED' || task.status === 'ARCHIVED') {
       continue;
     }
-    const dl = getDeadlineMs(task, dateKey, settings);
+    const dl = getDeadlineMs(task, dateKey, settings, timezone);
     if (dl !== null) {
       deadlineTasks.push({ task, deadlineMs: dl });
     } else {
@@ -590,7 +693,7 @@ export function scheduleTasksEDF(input: ScheduleTasksInput): ScheduleTasksResult
       startAt: new Date(p.startMs).toISOString(),
       endAt: new Date(p.endMs).toISOString(),
       originIanaTz: settings.ianaTimezone,
-      localWallStart: formatTimeShort(p.startMs),
+      localWallStart: formatTimeShortInTimezone(p.startMs, timezone),
       status: 'SCHEDULED',
       isLocked: false,
       scheduleVersion: settings.scheduleVersion,

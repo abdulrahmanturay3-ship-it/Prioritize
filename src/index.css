@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-app-surface="app"][data-theme="dark"], [data-app-surface="app"][data-theme="dark"] *));
 
 :root {
   /* Surfaces */
@@ -182,6 +183,48 @@
   will-change: transform, opacity;
 }
 
+@keyframes prioritize-brand-spark {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+@keyframes prioritize-card-sheen {
+  0% {
+    transform: translate3d(-140%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.24;
+  }
+  55% {
+    transform: translate3d(260%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.animate-brand-spark {
+  animation: prioritize-brand-spark 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.animate-card-sheen {
+  animation: prioritize-card-sheen 6.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -192,3 +235,298 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ==========================================================================
+   OBSIDIAN MIDNIGHT DARK THEME (Prioritize App & Onboarding Surface)
+   Modeled directly on Prioritize's #151628 midnight canvas + #FBC94A gold
+   ========================================================================== */
+:root[data-app-surface="app"][data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #16182B;
+  --bg-subtle: #0F1020;
+  --bg-lavender: #242748;
+  --bg-cream: #2B2518;
+  --ink-primary: #F4F5FD;
+  --ink-secondary: #B7BBD8;
+  --ink-muted: #8C90B4;
+  --border-subtle: #2A2D50;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] body {
+  background-color: #0F1020;
+  color: #F4F5FD;
+}
+
+/* Mobile & App Hero Gradient in Obsidian Midnight: calm deep midnight-indigo instead of bright purple */
+:root[data-app-surface="app"][data-theme="dark"] .periwinkle-grad,
+:root[data-app-surface="app"][data-theme="dark"] .prioritize-hero-grad,
+:root[data-app-surface="app"][data-theme="dark"] .from-\[\#4332C8\].via-\[\#5B4BE7\] {
+  background: linear-gradient(145deg, #27225E 0%, #1B193C 56%, #131428 100%) !important;
+  border-bottom: 1px solid rgba(251, 201, 74, 0.16);
+  box-shadow: 0 14px 36px rgba(6, 7, 16, 0.55) !important;
+}
+
+/* App Shell & Canvas Backgrounds */
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F7F6FF\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F7F6FF\]\/95,
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F7F6FF\]\/90,
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F7F7FC\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FAF9FE\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FAF9FE\]\/92,
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F5F4FD\] {
+  background-color: #0F1020 !important;
+}
+
+/* Primary Elevated Cards, Sheets & Bars */
+:root[data-app-surface="app"][data-theme="dark"] .bg-white,
+:root[data-app-surface="app"][data-theme="dark"] .bg-white\/98,
+:root[data-app-surface="app"][data-theme="dark"] .bg-white\/95,
+:root[data-app-surface="app"][data-theme="dark"] .bg-white\/92,
+:root[data-app-surface="app"][data-theme="dark"] .bg-white\/90 {
+  background-color: #181A30 !important;
+}
+
+@media (min-width: 1024px) {
+  :root[data-app-surface="app"][data-theme="dark"] .lg\:bg-white {
+    background-color: #181A30 !important;
+  }
+  :root[data-app-surface="app"][data-theme="dark"] .lg\:border-\[\#E6E4F4\] {
+    border-color: #2B2E52 !important;
+  }
+}
+
+/* Secondary Interactive Surfaces & Soft Tiles */
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FAF9FF\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F8F7FD\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F6F4FF\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F5F3FF\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F4F3FB\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F4F3FC\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F4F2FF\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F4F1FF\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F3F1FF\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F3F1FC\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F2F0FB\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F2F0FC\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#F1EFFC\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#ECE9FF\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#ECEAFE\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#ECEAF8\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#EFEAFE\] {
+  background-color: #212442 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .hover\:bg-\[\#F3F0FF\]:hover,
+:root[data-app-surface="app"][data-theme="dark"] .hover\:bg-\[\#F5F4FD\]:hover,
+:root[data-app-surface="app"][data-theme="dark"] .hover\:bg-\[\#F7F6FF\]:hover,
+:root[data-app-surface="app"][data-theme="dark"] .hover\:bg-\[\#EAE7F8\]:hover,
+:root[data-app-surface="app"][data-theme="dark"] .hover\:bg-\[\#E7E3FF\]:hover,
+:root[data-app-surface="app"][data-theme="dark"] .hover\:bg-\[\#E7E2FF\]:hover,
+:root[data-app-surface="app"][data-theme="dark"] .hover\:bg-white:hover {
+  background-color: #292D52 !important;
+}
+
+/* Light Card Gradients (e.g., PWAInstallCard) */
+:root[data-app-surface="app"][data-theme="dark"] .from-\[\#F4F1FF\] {
+  --tw-gradient-from: #1D203B var(--tw-gradient-from-position) !important;
+}
+:root[data-app-surface="app"][data-theme="dark"] .via-white {
+  --tw-gradient-via: #181A30 var(--tw-gradient-via-position) !important;
+}
+:root[data-app-surface="app"][data-theme="dark"] .to-\[\#FFF9EA\] {
+  --tw-gradient-to: #262238 var(--tw-gradient-to-position) !important;
+}
+
+/* Soft Warm & Status Surface Tints */
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FFF8E6\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FFF6DF\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FFF6DA\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FFF3DC\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FFF5DC\] {
+  background-color: rgba(251, 201, 74, 0.14) !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#F3DC96\] {
+  border-color: rgba(251, 201, 74, 0.34) !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#E6F6EE\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#EDFAF2\] {
+  background-color: rgba(34, 197, 94, 0.14) !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#E8F1FF\] {
+  background-color: rgba(96, 165, 250, 0.16) !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FDECEF\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FDECEC\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FEF2F2\] {
+  background-color: rgba(244, 63, 94, 0.15) !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .hover\:bg-\[\#FEE2E2\]:hover {
+  background-color: rgba(244, 63, 94, 0.25) !important;
+}
+
+/* Sticky Gradient Footer Fades */
+:root[data-app-surface="app"][data-theme="dark"] .from-\[\#F7F6FF\] {
+  --tw-gradient-from: #0F1020 var(--tw-gradient-from-position) !important;
+}
+:root[data-app-surface="app"][data-theme="dark"] .via-\[\#F7F6FF\] {
+  --tw-gradient-via: #0F1020 var(--tw-gradient-via-position) !important;
+}
+:root[data-app-surface="app"][data-theme="dark"] .to-\[\#F7F6FF\]\/85 {
+  --tw-gradient-to: rgba(15, 16, 32, 0.88) var(--tw-gradient-to-position) !important;
+}
+
+/* Borders & Dividers */
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#E8E6F5\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#E8E5F8\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#E6E4F4\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#E6E2F8\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#E6E0FA\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#EAE7F8\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#EAE6FA\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#E4DFFA\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#E4DFF8\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#E2DDF8\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#E2DCFF\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#DFDAFF\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#DED9FA\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#DDD9F5\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#DDD7FB\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#DCD8F4\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#DCD7F3\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#DCD6FF\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#D8D5EE\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#D3CCF8\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#ECE9FF\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#ECEAF7\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#ECEAF6\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#F0EFFA\],
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#F1EFFC\],
+:root[data-app-surface="app"][data-theme="dark"] .border-white\/80 {
+  border-color: #2B2E52 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .border-b-\[\#DCD7F3\] {
+  border-bottom-color: #2B2E52 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .divide-\[\#F0EFFA\] > :not(:last-child),
+:root[data-app-surface="app"][data-theme="dark"] .divide-\[\#ECEAF7\] > :not(:last-child),
+:root[data-app-surface="app"][data-theme="dark"] .divide-\[\#E8E6F5\] > :not(:last-child),
+:root[data-app-surface="app"][data-theme="dark"] .divide-\[\#F3F1FC\] > :not(:last-child) {
+  border-color: #26294A !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .border-\[\#F3E2B5\] {
+  border-color: rgba(251, 201, 74, 0.32) !important;
+}
+
+/* Typography Hierarchy */
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#1A1B2E\],
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#151628\] {
+  color: #F4F5FD !important;
+}
+
+/* Preserve dark ink on bright golden buttons & badges */
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FBC94A\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FBC94A\] .text-\[\#1A1B2E\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FBC94A\] .text-\[\#151628\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FBC94A\].text-\[\#1A1B2E\],
+:root[data-app-surface="app"][data-theme="dark"] .bg-\[\#FBC94A\].text-\[\#151628\] {
+  color: #151628 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#52546E\],
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#4B4D6B\],
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#3C3E58\] {
+  color: #B8BBD8 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#767894\],
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#6A6C89\],
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#5C5E7A\] {
+  color: #9A9EC2 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#4332C8\],
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#4734CE\],
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#4F40E8\] {
+  color: #A8A0FF !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#9E5B08\],
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#B86E14\] {
+  color: #FBC94A !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#1E7A4F\] {
+  color: #4ADE80 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] input,
+:root[data-app-surface="app"][data-theme="dark"] textarea,
+:root[data-app-surface="app"][data-theme="dark"] select {
+  color: #F4F5FD;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] input::placeholder,
+:root[data-app-surface="app"][data-theme="dark"] textarea::placeholder {
+  color: #7D81A8;
+}
+
+/* Signature Prioritize Purple Timeline Cards, Day Anchors & Routine Pills in Obsidian Dark Mode */
+:root[data-app-surface="app"][data-theme="dark"] [data-testid="timeline-task-card"] {
+  background: linear-gradient(135deg, #211E46 0%, #1B193A 55%, #171632 100%) !important;
+  border-color: #393372 !important;
+  box-shadow: 0 4px 16px rgba(8, 9, 22, 0.42) !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] [data-testid="timeline-task-card"]:hover {
+  background: linear-gradient(135deg, #272354 0%, #201E46 55%, #1B1A3B 100%) !important;
+  border-color: #544BA3 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] [data-testid="timeline-anchor-wake"] > button {
+  background-color: #231D12 !important;
+  border-color: #4A391B !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] [data-testid="timeline-anchor-wake"] > button:hover {
+  background-color: #2D2516 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] [data-testid="timeline-anchor-sleep"] > button {
+  background-color: #1A1834 !important;
+  border-color: #352F66 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] [data-testid="timeline-anchor-sleep"] > button:hover {
+  background-color: #221F44 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] [data-testid="timeline-routine-card"] > div:last-child {
+  background-color: #16182C !important;
+  border-color: #2E3156 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] [data-testid="timeline-routine-card"] > div:last-child:hover {
+  background-color: #1D2038 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#31334D\] {
+  color: #E8EAF8 !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#3F31B5\] {
+  color: #CFC8FF !important;
+}
+
+:root[data-app-surface="app"][data-theme="dark"] .text-\[\#7A4A0B\] {
+  color: #F9D987 !important;
+}
+
+

@@ -1,0 +1,17 @@
+{
+  "appId": "app.prioritize.ios",
+  "appName": "Prioritize",
+  "webDir": "../../dist",
+  "ios": {
+    "contentInset": "automatic",
+    "backgroundColor": "#F7F6FF",
+    "scrollEnabled": true
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "backgroundColor": "#5B4BE7",
+      "showSpinner": false
+    }
+  }
+}

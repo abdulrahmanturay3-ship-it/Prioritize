@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Bug, CheckCircle2, FileText, Lightbulb, MessageSquare, Shield } from 'lucide-react';
+import { Bug, CheckCircle2, FileText, Lightbulb, Mail, MessageSquare, Shield } from 'lucide-react';
+import { OFFICIAL_APP_EMAIL } from '../domain/appRoutes';
 import { BottomSheet } from './primitives/BottomSheet';
 
 interface LegalSheetProps {
@@ -79,10 +80,17 @@ export const LegalSheet: React.FC<LegalSheetProps> = ({
               </p>
             </div>
             <div>
-              <h3 className="text-sm font-extrabold text-[#1A1B2E]">4. Export &amp; Deletion</h3>
+              <h3 className="text-sm font-extrabold text-[#1A1B2E]">4. Export, Deletion &amp; Contact</h3>
               <p className="mt-1">
                 You can export your complete data as JSON or permanently delete your account and all
-                associated cloud records at any time from the Dashboard tab.
+                associated cloud records at any time from the Dashboard tab. Questions? Email{' '}
+                <a
+                  href={`mailto:${OFFICIAL_APP_EMAIL}`}
+                  className="font-bold text-[#4332C8] underline underline-offset-2"
+                >
+                  {OFFICIAL_APP_EMAIL}
+                </a>
+                .
               </p>
             </div>
           </div>
@@ -96,17 +104,27 @@ export const LegalSheet: React.FC<LegalSheetProps> = ({
               </p>
             </div>
             <div>
-              <h3 className="text-sm font-extrabold text-[#1A1B2E]">2. Free &amp; Pro Plans</h3>
+              <h3 className="text-sm font-extrabold text-[#1A1B2E]">2. Founding Beta &amp; Fair Use</h3>
               <p className="mt-1">
-                Core daily task planning is free forever. Optional Pro subscriptions renew
-                automatically until canceled through the Stripe Billing Portal in Dashboard.
+                Prioritize and its built-in add-on tools (habits, repeating routines, insights,
+                Live Voice, and Charlie Blue AI planning) are unlocked for our Founding Cohort. AI
+                tools include fair daily usage allowances so the service stays fast and reliable for
+                everyone.
               </p>
             </div>
             <div>
-              <h3 className="text-sm font-extrabold text-[#1A1B2E]">3. Reminders &amp; Availability</h3>
+              <h3 className="text-sm font-extrabold text-[#1A1B2E]">3. Reminders &amp; Support</h3>
               <p className="mt-1">
                 Device notifications depend on your phone or browser notification settings. Do not
-                rely solely on app alerts for medical or safety-critical reminders.
+                rely solely on app alerts for medical or safety-critical reminders. Reach us anytime
+                at{' '}
+                <a
+                  href={`mailto:${OFFICIAL_APP_EMAIL}`}
+                  className="font-bold text-[#4332C8] underline underline-offset-2"
+                >
+                  {OFFICIAL_APP_EMAIL}
+                </a>
+                .
               </p>
             </div>
           </div>
@@ -137,11 +155,19 @@ export const FeedbackSheet: React.FC<FeedbackSheetProps> = ({
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (open) {
+      setSubmitError(null);
+    }
+  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (message.trim().length < 5 || submitting) return;
     setSubmitting(true);
+    setSubmitError(null);
     try {
       await onSubmitFeedback({ category, message: message.trim(), screen: currentScreen });
       setSubmitted(true);
@@ -150,6 +176,12 @@ export const FeedbackSheet: React.FC<FeedbackSheetProps> = ({
         setSubmitted(false);
         onClose();
       }, 1100);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not send right now. Please try again or email us directly.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -202,10 +234,22 @@ export const FeedbackSheet: React.FC<FeedbackSheetProps> = ({
           <textarea
             rows={4}
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
+            onChange={(e) => {
+              setMessage(e.target.value);
+              if (submitError) setSubmitError(null);
+            }}
             placeholder="Describe what happened or what would make Prioritize easier for you..."
             className="w-full rounded-2xl bg-[#F7F6FF] border border-[#E3DFF5] focus:border-[#5B4BE7] focus:bg-white p-3.5 text-sm font-medium text-[#1A1B2E] outline-none resize-none"
           />
+
+          {submitError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-[#FDECEC] border border-[#F8BABA] px-3 py-2 text-xs font-bold text-[#9C2B2B]"
+            >
+              {submitError}
+            </div>
+          )}
 
           <button
             type="submit"
@@ -214,6 +258,17 @@ export const FeedbackSheet: React.FC<FeedbackSheetProps> = ({
           >
             {submitting ? 'Sending...' : 'Send Feedback'}
           </button>
+
+          <p className="text-[11px] text-center text-[#6A6C89] font-medium">
+            Prefer email? Write to{' '}
+            <a
+              href={`mailto:${OFFICIAL_APP_EMAIL}`}
+              className="inline-flex items-center gap-1 font-bold text-[#4332C8] hover:underline"
+            >
+              <Mail className="w-3 h-3" />
+              <span>{OFFICIAL_APP_EMAIL}</span>
+            </a>
+          </p>
         </form>
       )}
     </BottomSheet>

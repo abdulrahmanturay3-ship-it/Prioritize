@@ -204,22 +204,38 @@ export async function closeDatabasePool(): Promise<void> {
 
 export async function checkDatabaseReadiness(
   targetPool: Pool = pool,
-  timeoutMs: number = 2500
+  timeoutMs: number = 6500
 ): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const queryPromise = targetPool.query('SELECT 1');
-    const timeoutPromise = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('DB readiness probe timed out')), timeoutMs);
-      if (typeof timer.unref === 'function') timer.unref();
-    });
-    await Promise.race([queryPromise, timeoutPromise]);
+  const deadline = Date.now() + Math.max(500, timeoutMs);
+
+  const attemptProbe = async (remainingMs: number): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const queryPromise = targetPool.query('SELECT 1');
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('DB readiness probe timed out')), remainingMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      });
+      await Promise.race([queryPromise, timeoutPromise]);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  if (await attemptProbe(Math.max(250, deadline - Date.now()))) {
     return true;
-  } catch {
-    return false;
-  } finally {
-    if (timer) clearTimeout(timer);
   }
+
+  // Allow one quick retry for Cloud SQL scale-to-zero cold starts when budget remains
+  const remainingAfterFirst = deadline - Date.now();
+  if (remainingAfterFirst > 600) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return attemptProbe(Math.max(250, deadline - Date.now()));
+  }
+  return false;
 }
 
 export const pool = createPool();

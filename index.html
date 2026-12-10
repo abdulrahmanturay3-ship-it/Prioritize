@@ -3,30 +3,33 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Prioritize 2.0 | Simple Daily Task Planner &amp; Reminders</title>
+    <title>Prioritize — Turn Messy Days Into One Calm Visual Timeline</title>
     <meta
       name="description"
-      content="Plan your day on a calm visual timeline with focus timers, daily routines, habit streaks, and timely task alarms in Prioritize 2.0."
+      content="Turn messy, overwhelming days into one calm, visual timeline. Built to balance work, school, business, and life."
     />
-    <meta property="og:site_name" content="Prioritize 2.0" />
-    <meta property="og:title" content="Prioritize 2.0 | Simple Daily Task Planner &amp; Reminders" />
+    <meta property="og:site_name" content="Prioritize" />
+    <meta property="og:title" content="Prioritize — Turn Messy Days Into One Calm Visual Timeline" />
     <meta
       property="og:description"
-      content="Plan your day on a calm visual timeline with focus timers, daily routines, habit streaks, and timely task alarms."
+      content="Turn messy, overwhelming days into one calm, visual timeline. Built to balance work, school, business, and life."
     />
     <meta property="og:type" content="website" />
-    <meta property="og:image" content="/pwa-512x512.png" />
+    <meta property="og:image" content="/og-preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Prioritize visual daily timeline for balancing work, school, business, and life" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Prioritize 2.0 | Simple Daily Task Planner &amp; Reminders" />
+    <meta name="twitter:title" content="Prioritize — Turn Messy Days Into One Calm Visual Timeline" />
     <meta
       name="twitter:description"
-      content="Plan your day on a calm visual timeline with focus timers, daily routines, habit streaks, and timely task alarms."
+      content="Turn messy, overwhelming days into one calm, visual timeline. Built to balance work, school, business, and life."
     />
-    <meta name="twitter:image" content="/pwa-512x512.png" />
+    <meta name="twitter:image" content="/og-preview.jpg" />
     <meta name="theme-color" content="#5B4BE7" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Prioritize" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="alternate icon" type="image/png" href="/pwa-192x192.png" />
@@ -41,10 +44,10 @@
       {
         "@context": "https://schema.org",
         "@type": "WebApplication",
-        "name": "Prioritize 2.0",
+        "name": "Prioritize",
         "applicationCategory": "ProductivityApplication",
         "operatingSystem": "Web, Android, iOS",
-        "description": "A calm daily task planner with visual timeline, focus timer, repeating routines, habit streaks, and timely alarms.",
+        "description": "Turn messy, overwhelming days into one calm, visual timeline. Built to balance work, school, business, and life.",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -54,7 +57,29 @@
     </script>
   </head>
   <body class="bg-[#F7F7FC] text-[#1A1B2E] antialiased">
-    <div id="root"></div>
+    <div id="root">
+      <div
+        class="min-h-dvh flex items-center justify-center p-6 bg-[#F7F6FF]"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="w-full max-w-sm rounded-[28px] bg-white border border-[#E8E6F5] p-6 shadow-sm space-y-4">
+          <div class="flex items-center gap-3.5">
+            <img src="/icon.svg" alt="Prioritize" width="38" height="38" class="rounded-xl shrink-0" />
+            <div>
+              <div class="text-[15px] font-extrabold text-[#1A1B2E] leading-tight">Prioritize</div>
+              <div class="text-xs font-extrabold text-[#5B4BE7] mt-0.5">Starting Prioritize...</div>
+            </div>
+          </div>
+          <div class="h-2.5 w-full rounded-full bg-[#ECE9FF] overflow-hidden">
+            <div class="h-full w-[28%] rounded-full bg-linear-to-r from-[#5B4BE7] to-[#8A7BFF]"></div>
+          </div>
+          <div class="text-[11.5px] font-medium text-[#646683]">
+            Opening your calm visual workspace...
+          </div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

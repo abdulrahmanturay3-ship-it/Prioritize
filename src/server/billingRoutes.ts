@@ -64,7 +64,7 @@ function buildLineItemForPlan(
         product_data: {
           name: 'Prioritize Pro (Annual)',
           description:
-            'Unlock Jarvis AI Planner, Daily Habits & Streaks, Repeating Routines, and 30-Day Insights.',
+            'Unlock Charlie Blue AI Planner, Live Voice, Daily Habits & Streaks, Repeating Routines, and 30-Day Insights.',
         },
       },
     };
@@ -78,7 +78,7 @@ function buildLineItemForPlan(
       product_data: {
         name: 'Prioritize Pro (Monthly)',
         description:
-          'Unlock Jarvis AI Planner, Daily Habits & Streaks, Repeating Routines, and 30-Day Insights.',
+          'Unlock Charlie Blue AI Planner, Live Voice, Daily Habits & Streaks, Repeating Routines, and 30-Day Insights.',
       },
     },
   };

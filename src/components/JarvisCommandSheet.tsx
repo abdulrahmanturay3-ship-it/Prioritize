@@ -1,20 +1,31 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  BarChart3,
   Check,
   ExternalLink,
-  Globe,
+  Flame,
   Loader2,
+  MessageCircle,
   Mic,
   MicOff,
   Plus,
+  Repeat,
   Send,
   Sparkles,
   Wand2,
 } from 'lucide-react';
 import type { JarvisProposedAction } from '../domain/jarvisEngine';
 import { parseLocalJarvisCommand } from '../domain/jarvisEngine';
+import {
+  buildCharlieSmartStarters,
+  sanitizeCharlieHistory,
+  type CharlieScheduleContext,
+} from '../domain/charlieBehavior';
 import type { SearchGroundingSource } from '../domain/types';
 import { BottomSheet } from './primitives/BottomSheet';
+import { CharlieBlue, type CharlieMood } from './CharlieBlue';
+import { EASE_PREMIUM, SPRING_SNAPPY, triggerHaptic } from '../lib/microInteractions';
 
 interface JarvisMessage {
   id: string;
@@ -27,6 +38,8 @@ interface JarvisMessage {
   addedSteps?: number[];
 }
 
+export type CharlieHubTab = 'talk' | 'habits' | 'routines' | 'insights';
+
 interface JarvisCommandSheetProps {
   open: boolean;
   onClose: () => void;
@@ -35,7 +48,7 @@ interface JarvisCommandSheetProps {
   isAuthenticated: boolean;
   isOnline: boolean;
   initialPrompt?: string | null;
-  initialMode?: 'plan' | 'search';
+  scheduleContext?: CharlieScheduleContext | null;
   onClearInitialPrompt?: () => void;
   onSendServerCommand: (
     message: string,
@@ -45,26 +58,21 @@ interface JarvisCommandSheetProps {
     actions: JarvisProposedAction[];
     sources?: SearchGroundingSource[];
   }>;
-  onSendSearchPlan: (query: string) => Promise<{
-    reply: string;
-    sources: SearchGroundingSource[];
-    suggestedSteps: string[];
-  }>;
   onApplyAction: (action: JarvisProposedAction) => Promise<void>;
   onOpenLiveVoice: () => void;
   onSignInGoogle: () => Promise<void>;
+  onOpenAuthModal?: () => void;
+  activeTab?: CharlieHubTab;
+  onChangeTab?: (tab: CharlieHubTab) => void;
+  habitsTabContent?: React.ReactNode;
+  routinesTabContent?: React.ReactNode;
+  insightsTabContent?: React.ReactNode;
 }
 
-const PLAN_STARTERS = [
-  { label: 'Schedule a 2h focus block', text: 'Schedule Build my app today 2h' },
-  { label: 'Add a daily workout at 7am', text: 'Workout every day at 7am for 45m' },
-  { label: 'I am behind schedule', text: 'I am behind by 30m, fix my day' },
-];
-
-const SEARCH_STARTERS = [
-  { label: 'Google Play launch checklist', text: 'Latest Google Play Store app publishing checklist and requirements' },
-  { label: 'Half marathon 8-week plan', text: 'Best 8-week beginner half marathon weekly training plan' },
-  { label: 'Focus science tips', text: 'Evidence-based time blocking and deep focus strategies' },
+const AMBIENT_THINKING_STAGES = [
+  'Scanning your open slots...',
+  'Balancing around your anchors...',
+  'Shaping a calm plan...',
 ];
 
 type BrowserSpeechRecognition = {
@@ -86,36 +94,44 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
   isAuthenticated,
   isOnline,
   initialPrompt = null,
-  initialMode = 'plan',
+  scheduleContext = null,
   onClearInitialPrompt,
   onSendServerCommand,
-  onSendSearchPlan,
   onApplyAction,
   onOpenLiveVoice,
   onSignInGoogle,
+  onOpenAuthModal,
+  activeTab = 'talk',
+  onChangeTab,
+  habitsTabContent,
+  routinesTabContent,
+  insightsTabContent,
 }) => {
-  const [mode, setMode] = useState<'plan' | 'search'>(initialMode);
+  const hasHubTabs = Boolean(habitsTabContent || routinesTabContent || insightsTabContent);
+  const currentTab: CharlieHubTab = hasHubTabs ? activeTab : 'talk';
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [thinkingStageIdx, setThinkingStageIdx] = useState(0);
   const [applyingKey, setApplyingKey] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
+  const [isTypingInput, setIsTypingInput] = useState(false);
+  const [justApplied, setJustApplied] = useState(false);
+  const [headerPetting, setHeaderPetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastFailedCommand, setLastFailedCommand] = useState<string | null>(null);
   const [messages, setMessages] = useState<JarvisMessage[]>([
     {
       id: 'welcome',
       role: 'jarvis',
-      text: `Hey ${firstName}. Ask me to schedule tasks, search the live web to build an up-to-date action plan, or switch to Live Voice for a hands-free conversation.`,
+      text: `Hey ${firstName}! I'm Charlie Blue. Tell me what you want to schedule, adjust, or plan today, or jump into Live Voice to talk through your full day hands-free.`,
     },
   ]);
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setMode(initialMode);
-    }
-  }, [open, initialMode]);
+  const typingIdleTimerRef = useRef<number | null>(null);
+  const celebrateTimerRef = useRef<number | null>(null);
+  const petTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -128,8 +144,23 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
     }
   }, [open, initialPrompt, onClearInitialPrompt]);
 
+  // Cycle subtle ambient thinking stages while Charlie is shaping a plan
+  useEffect(() => {
+    if (!busy) {
+      setThinkingStageIdx(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setThinkingStageIdx((prev) => (prev + 1) % AMBIENT_THINKING_STAGES.length);
+    }, 1450);
+    return () => window.clearInterval(id);
+  }, [busy]);
+
   useEffect(() => {
     return () => {
+      if (typingIdleTimerRef.current) window.clearTimeout(typingIdleTimerRef.current);
+      if (celebrateTimerRef.current) window.clearTimeout(celebrateTimerRef.current);
+      if (petTimerRef.current) window.clearTimeout(petTimerRef.current);
       try {
         recognitionRef.current?.stop();
       } catch {
@@ -191,60 +222,59 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
     }
   };
 
-  const handleSubmitText = async (rawText: string) => {
+  const triggerHeaderCelebration = () => {
+    setJustApplied(true);
+    if (celebrateTimerRef.current) window.clearTimeout(celebrateTimerRef.current);
+    celebrateTimerRef.current = window.setTimeout(() => setJustApplied(false), 2200);
+  };
+
+  const handleSubmitText = async (rawText: string, options?: { isRetry?: boolean }) => {
     const trimmed = rawText.trim();
     if (!trimmed || busy) return;
 
-    const userMsg: JarvisMessage = {
-      id: `u-${Date.now()}`,
-      role: 'user',
-      text: trimmed,
-    };
+    const nextHistory = sanitizeCharlieHistory(messages, 8);
 
-    const nextHistory = messages
-      .filter((m) => m.id !== 'welcome')
-      .slice(-8)
-      .map((m) => ({
-        role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
-        text: m.text,
-      }));
+    if (!options?.isRetry) {
+      const userMsg: JarvisMessage = {
+        id: `u-${Date.now()}`,
+        role: 'user',
+        text: trimmed,
+      };
+      setMessages((prev) => [...prev, userMsg]);
+      setInput('');
+      setIsTypingInput(false);
+    }
 
-    setMessages((prev) => [...prev, userMsg]);
-    setInput('');
     setError(null);
+    setLastFailedCommand(null);
     setBusy(true);
 
     try {
-      if (mode === 'search') {
-        if (!isAuthenticated) {
-          setError('Sign in with Google to run live Google Search research and save tasks to your cloud workspace.');
-          return;
-        }
-        const res = await onSendSearchPlan(trimmed);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `s-${Date.now()}`,
-            role: 'jarvis',
-            text: res.reply,
-            sources: res.sources,
-            suggestedSteps: res.suggestedSteps,
-            addedSteps: [],
-          },
-        ]);
-      } else if (isAuthenticated && isOnline) {
+      if (isAuthenticated && isOnline) {
         const res = await onSendServerCommand(trimmed, nextHistory);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `j-${Date.now()}`,
-            role: 'jarvis',
-            text: res.reply,
-            actions: res.actions,
-            sources: res.sources,
-            appliedIndices: [],
-          },
-        ]);
+        const safeReply =
+          typeof res?.reply === 'string' && res.reply.trim()
+            ? res.reply.trim()
+            : Array.isArray(res?.actions) && res.actions.length > 0
+              ? `I prepared ${res.actions.length === 1 ? 'this update' : `${res.actions.length} updates`} for your day. Tap Apply Now when you are ready.`
+              : null;
+
+        if (!safeReply) {
+          setError('Charlie Blue sent an empty response. Please try asking again.');
+          setLastFailedCommand(trimmed);
+        } else {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `j-${Date.now()}`,
+              role: 'jarvis',
+              text: safeReply,
+              actions: Array.isArray(res.actions) ? res.actions : [],
+              sources: Array.isArray(res.sources) ? res.sources : undefined,
+              appliedIndices: [],
+            },
+          ]);
+        }
       } else {
         const local = parseLocalJarvisCommand(trimmed, todayKey);
         setMessages((prev) => [
@@ -260,6 +290,7 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
       }
     } catch (err) {
       setError((err as Error).message || 'Could not complete that request right now.');
+      setLastFailedCommand(trimmed);
     } finally {
       setBusy(false);
     }
@@ -271,6 +302,8 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
     setError(null);
     try {
       await onApplyAction(action);
+      triggerHaptic('success');
+      triggerHeaderCelebration();
       setMessages((prev) =>
         prev.map((m) =>
           m.id === messageId
@@ -301,6 +334,8 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
           scheduleNow: true,
         },
       });
+      triggerHaptic('success');
+      triggerHeaderCelebration();
       setMessages((prev) =>
         prev.map((m) =>
           m.id === messageId ? { ...m, addedSteps: [...(m.addedSteps ?? []), stepIdx] } : m
@@ -313,103 +348,227 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
     }
   };
 
-  const activeStarters = mode === 'search' ? SEARCH_STARTERS : PLAN_STARTERS;
+  const activeStarters = useMemo(
+    () => buildCharlieSmartStarters(scheduleContext),
+    [scheduleContext]
+  );
+
+  // Live reactive Charlie Blue mood inside the chat header
+  const headerMood: CharlieMood = busy
+    ? 'thinking'
+    : listening
+      ? 'listening'
+      : headerPetting
+        ? 'affectionate'
+        : justApplied
+          ? 'celebrating'
+          : error
+            ? 'empathy'
+            : isTypingInput
+              ? 'inspecting'
+              : scheduleContext &&
+                  scheduleContext.totalTodayCount >= 2 &&
+                  scheduleContext.completedTodayCount >= scheduleContext.totalTodayCount
+                ? 'proud'
+                : 'greeting';
+
+  const headerSubtitle = busy
+    ? AMBIENT_THINKING_STAGES[thinkingStageIdx]
+    : listening
+      ? 'Listening...'
+      : headerPetting
+        ? 'Hehe, ready!'
+        : justApplied
+          ? 'Timeline updated!'
+          : error
+            ? 'Hit a snag — see below'
+            : isTypingInput
+              ? 'Reading along...'
+              : scheduleContext && scheduleContext.overdueCount > 0
+                ? `${scheduleContext.overdueCount} to rebalance · ready`
+                : scheduleContext && scheduleContext.inboxCount > 0
+                  ? `${scheduleContext.inboxCount} inbox ready`
+                  : scheduleContext &&
+                      scheduleContext.totalTodayCount >= 2 &&
+                      scheduleContext.completedTodayCount >= scheduleContext.totalTodayCount
+                    ? 'All done today!'
+                    : 'Watching your day';
+
+  const hubTabs: Array<{ id: CharlieHubTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'talk', label: 'Talk', icon: MessageCircle },
+    { id: 'habits', label: 'Habits', icon: Flame },
+    { id: 'routines', label: 'Routines', icon: Repeat },
+    { id: 'insights', label: 'Insights', icon: BarChart3 },
+  ];
+
+  const prevTabRef = useRef<CharlieHubTab>(currentTab);
+  const tabOrder: readonly CharlieHubTab[] = ['talk', 'habits', 'routines', 'insights'];
+  const tabDirection =
+    tabOrder.indexOf(currentTab) >= tabOrder.indexOf(prevTabRef.current) ? 1 : -1;
+  useEffect(() => {
+    prevTabRef.current = currentTab;
+  }, [currentTab]);
 
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
-      title={mode === 'search' ? 'Web Research & Planner' : 'Jarvis Assistant'}
-      badgeText={mode === 'search' ? 'Google Search' : isAuthenticated ? 'Live AI' : 'Quick Mode'}
+      title="Charlie Blue"
+      badgeText={isAuthenticated ? 'Live AI' : 'Quick Mode'}
+      maxWidthClass="lg:max-w-[680px]"
       footer={
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleSubmitText(input);
-          }}
-          className="space-y-2"
-        >
-          <div className="flex items-center gap-2">
-            {speechSupported && (
-              <button
-                type="button"
-                onClick={toggleVoice}
-                aria-label={listening ? 'Stop voice listening' : 'Dictate command'}
-                className={`min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center shrink-0 transition cursor-pointer ${
+        currentTab === 'talk' ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSubmitText(input);
+            }}
+            className="space-y-2"
+          >
+            <div className="flex items-center gap-2">
+              {speechSupported && (
+                <button
+                  type="button"
+                  onClick={toggleVoice}
+                  aria-label={listening ? 'Stop voice listening' : 'Dictate command'}
+                  className={`min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center shrink-0 transition cursor-pointer ${
+                    listening
+                      ? 'bg-[#C63636] text-white animate-pulse'
+                      : 'bg-[#ECE9FF] hover:bg-[#DFDAFF] text-[#4332C8]'
+                  }`}
+                >
+                  {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                </button>
+              )}
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  setIsTypingInput(e.target.value.trim().length > 0);
+                  if (typingIdleTimerRef.current) window.clearTimeout(typingIdleTimerRef.current);
+                  typingIdleTimerRef.current = window.setTimeout(() => {
+                    setIsTypingInput(false);
+                  }, 2000);
+                }}
+                onBlur={() => setIsTypingInput(false)}
+                placeholder={
                   listening
-                    ? 'bg-[#C63636] text-white animate-pulse'
-                    : 'bg-[#ECE9FF] hover:bg-[#DFDAFF] text-[#4332C8]'
-                }`}
+                    ? 'Charlie Blue is listening...'
+                    : 'Ask Charlie Blue to schedule, organize, or replan your day...'
+                }
+                aria-label="Ask Charlie Blue"
+                className="flex-1 min-w-0 rounded-2xl bg-[#F7F6FF] border border-[#DFDAFF] focus:border-[#5B4BE7] px-3.5 py-2.5 text-sm font-semibold text-[#1A1B2E] placeholder:text-[#8E90AA] outline-none"
+              />
+              <motion.button
+                type="submit"
+                disabled={busy || !input.trim()}
+                whileTap={{ scale: 0.94 }}
+                aria-label="Send"
+                className="min-w-[44px] min-h-[44px] rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] disabled:opacity-45 text-white flex items-center justify-center shrink-0 transition cursor-pointer"
               >
-                {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              </button>
-            )}
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={
-                listening
-                  ? 'Listening...'
-                  : mode === 'search'
-                    ? 'Research any topic with Google Search to create tasks...'
-                    : 'Ask Jarvis to schedule, search, or replan today...'
-              }
-              aria-label={mode === 'search' ? 'Search web and plan' : 'Ask Jarvis'}
-              className="flex-1 min-w-0 rounded-2xl bg-[#F7F6FF] border border-[#DFDAFF] focus:border-[#5B4BE7] px-3.5 py-2.5 text-sm font-semibold text-[#1A1B2E] placeholder:text-[#8E90AA] outline-none"
-            />
-            <button
-              type="submit"
-              disabled={busy || !input.trim()}
-              aria-label="Send"
-              className="min-w-[44px] min-h-[44px] rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] disabled:opacity-45 text-white flex items-center justify-center shrink-0 transition cursor-pointer"
-            >
-              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            </button>
-          </div>
-        </form>
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </motion.button>
+            </div>
+          </form>
+        ) : undefined
       }
     >
       <div className="space-y-3">
-        {/* Mode Switcher + 1-Tap Live Voice Launch */}
-        <div className="flex items-center justify-between gap-2">
+        {hasHubTabs && onChangeTab && (
           <div
+            data-testid="charlie-hub-tabs"
             role="tablist"
-            aria-label="Assistant mode"
-            className="inline-flex items-center rounded-xl bg-[#F2F0FC] p-1 border border-[#E4DFF8]"
+            aria-label="Charlie Blue Hub"
+            className="relative grid grid-cols-4 gap-1 rounded-2xl bg-[#F3F1FC] dark:bg-[#1E213C] p-1 border border-[#E5E0FA] dark:border-[#2E3258]"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'plan'}
-              onClick={() => setMode('plan')}
-              className={`min-h-[32px] px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
-                mode === 'plan'
-                  ? 'bg-white text-[#4332C8] shadow-2xs'
-                  : 'text-[#6A6C89] hover:text-[#1A1B2E]'
-              }`}
+            {/* Deterministic sliding active pill immune to BottomSheet drag transforms */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-1"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Plan</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'search'}
-              onClick={() => setMode('search')}
-              className={`min-h-[32px] px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
-                mode === 'search'
-                  ? 'bg-white text-[#4332C8] shadow-2xs'
-                  : 'text-[#6A6C89] hover:text-[#1A1B2E]'
-              }`}
-            >
-              <Globe className="w-3.5 h-3.5" />
-              <span>Web Search</span>
-            </button>
+              <motion.div
+                animate={{ x: `${Math.max(0, tabOrder.indexOf(currentTab)) * 100}%` }}
+                transition={SPRING_SNAPPY}
+                className="h-full w-1/4 pr-0.5 pl-0.5"
+              >
+                <div className="h-full w-full rounded-xl bg-[#5B4BE7] shadow-xs" />
+              </motion.div>
+            </div>
+            {hubTabs.map((tab) => {
+              const Icon = tab.icon;
+              const isSelected = currentTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  data-testid={`charlie-tab-${tab.id}`}
+                  onClick={() => {
+                    triggerHaptic('tap');
+                    onChangeTab(tab.id);
+                  }}
+                  className={`relative z-10 min-h-[38px] px-1 rounded-xl text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                    isSelected
+                      ? 'text-white'
+                      : 'text-[#52546E] dark:text-[#A4A8C7] hover:text-[#1A1B2E] dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3 h-3 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={currentTab}
+            initial={{ opacity: 0, x: tabDirection * 18 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: tabDirection * -14 }}
+            transition={{ duration: 0.16, ease: EASE_PREMIUM }}
+            className="space-y-3"
+          >
+            {currentTab === 'habits' && habitsTabContent ? (
+              <div data-testid="charlie-panel-habits">{habitsTabContent}</div>
+            ) : currentTab === 'routines' && routinesTabContent ? (
+              <div data-testid="charlie-panel-routines">{routinesTabContent}</div>
+            ) : currentTab === 'insights' && insightsTabContent ? (
+              <div data-testid="charlie-panel-insights">{insightsTabContent}</div>
+            ) : (
+            <>
+        {/* Interactive Charlie Blue + 1-Tap Live Voice Launch Bar */}
+        <div
+          data-testid="charlie-chat-header"
+          className="flex items-center justify-between gap-2 rounded-2xl bg-[#F5F7FF] border border-[#DCE6FF] px-3 py-2"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CharlieBlue
+              size={44}
+              mood={headerMood}
+              lookAt={isTypingInput ? 'down' : undefined}
+              onPet={() => {
+                setHeaderPetting(true);
+                if (petTimerRef.current) window.clearTimeout(petTimerRef.current);
+                petTimerRef.current = window.setTimeout(() => setHeaderPetting(false), 2000);
+              }}
+              ariaLabel="Charlie Blue in chat (tap or hold to pet)"
+              className="shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-[#1E3A8A] truncate">Charlie Blue</div>
+              <div className="text-[11px] font-semibold text-[#52546E] truncate">
+                {headerSubtitle}
+              </div>
+            </div>
           </div>
 
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.95 }}
             onClick={() => {
               onClose();
               onOpenLiveVoice();
@@ -418,17 +577,23 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
           >
             <Mic className="w-3.5 h-3.5" />
             <span>Live Voice</span>
-          </button>
+          </motion.button>
         </div>
 
         {!isAuthenticated && (
           <div className="rounded-2xl bg-[#F5F3FF] border border-[#E1DCFF] px-3.5 py-2.5 flex items-center justify-between gap-2.5">
             <div className="text-[11px] font-semibold text-[#4332C8] leading-snug">
-              Sign in with Google for live Google Search planning, Gemini AI, and cloud sync.
+              Sign in or create an account for Charlie Blue AI planning, Live Voice, and cloud sync.
             </div>
             <button
               type="button"
-              onClick={() => void onSignInGoogle()}
+              onClick={() => {
+                if (onOpenAuthModal) {
+                  onOpenAuthModal();
+                } else {
+                  void onSignInGoogle();
+                }
+              }}
               className="min-h-[32px] px-3 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
             >
               Sign In
@@ -436,35 +601,63 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
           </div>
         )}
 
-        {/* Quick 1-Tap Starters */}
-        <div className="flex flex-wrap gap-1.5">
+        {/* Smart Schedule-Aware 1-Tap Starters */}
+        <div data-testid="charlie-smart-starters" className="flex flex-wrap gap-1.5">
           {activeStarters.map((chip) => (
-            <button
+            <motion.button
               key={chip.label}
               type="button"
               disabled={busy}
-              onClick={() => void handleSubmitText(chip.text)}
-              className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[#F7F6FF] hover:bg-[#ECE9FF] border border-[#E4DFF8] text-[11px] font-bold text-[#4332C8] transition cursor-pointer"
+              whileTap={{ scale: 0.95 }}
+              onClick={() => {
+                triggerHaptic('tap');
+                void handleSubmitText(chip.text);
+              }}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F7F6FF] hover:bg-[#ECE9FF] border border-[#E4DFF8] text-[11px] font-bold text-[#4332C8] transition cursor-pointer"
             >
               {chip.label}
-            </button>
+            </motion.button>
           ))}
         </div>
 
         {error && (
           <div
             role="alert"
-            className="rounded-2xl bg-[#FDECEC] border border-[#F5C6C6] px-3.5 py-2.5 text-xs font-semibold text-[#C63636]"
+            className="rounded-2xl bg-[#FDECEC] border border-[#F5C6C6] px-3.5 py-2.5 text-xs font-semibold text-[#A62828] flex items-center justify-between gap-2.5"
           >
-            {error}
+            <span className="leading-snug flex-1 min-w-0">{error}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {lastFailedCommand && !busy && (
+                <button
+                  type="button"
+                  onClick={() => void handleSubmitText(lastFailedCommand, { isRetry: true })}
+                  className="min-h-[30px] px-2.5 rounded-xl bg-[#A62828] hover:bg-[#8A1F1F] text-white text-[11px] font-extrabold cursor-pointer transition"
+                >
+                  Retry
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setLastFailedCommand(null);
+                }}
+                className="text-[11px] font-extrabold text-[#A62828] hover:underline shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
         {/* Conversation Thread + Actionable Preview Cards + Grounded Sources */}
         <div className="space-y-2.5 pt-1">
           {messages.map((msg) => (
-            <div
+            <motion.div
               key={msg.id}
+              initial={{ opacity: 0, y: 6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.2, ease: EASE_PREMIUM }}
               className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
@@ -475,13 +668,9 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
                 }`}
               >
                 {msg.role === 'jarvis' && (
-                  <div className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#5B4BE7] mb-1">
-                    {msg.sources && msg.sources.length > 0 ? (
-                      <Globe className="w-3 h-3" />
-                    ) : (
-                      <Sparkles className="w-3 h-3" />
-                    )}
-                    <span>{msg.sources && msg.sources.length > 0 ? 'Grounded with Google Search' : 'Jarvis'}</span>
+                  <div className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#2563EB] mb-1">
+                    <Sparkles className="w-3 h-3" />
+                    <span>Charlie Blue</span>
                   </div>
                 )}
                 <p>{msg.text}</p>
@@ -528,11 +717,12 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
                         <span className="text-xs font-bold text-[#1A1B2E] leading-snug">
                           {stepText}
                         </span>
-                        <button
+                        <motion.button
                           type="button"
+                          whileTap={{ scale: 0.95 }}
                           disabled={isAdded || isAdding || !isOnline}
                           onClick={() => void handleAddSuggestedStep(msg.id, idx, stepText)}
-                          className={`min-h-[32px] px-3 rounded-xl text-[11px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition cursor-pointer ${
+                          className={`min-h-[34px] px-3 rounded-xl text-[11px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition cursor-pointer ${
                             isAdded
                               ? 'bg-[#E6F6EE] text-[#1E7A4F]'
                               : 'bg-[#ECE9FF] hover:bg-[#DFDAFF] text-[#4332C8]'
@@ -551,14 +741,14 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
                               <span>Add Task</span>
                             </>
                           )}
-                        </button>
+                        </motion.button>
                       </div>
                     );
                   })}
                 </div>
               )}
 
-              {/* 1-Tap Jarvis Function Call Action Cards */}
+              {/* 1-Tap Charlie Blue Function Call Action Cards */}
               {msg.actions && msg.actions.length > 0 && (
                 <div className="w-full max-w-[94%] mt-2 space-y-2">
                   {msg.actions.map((action, idx) => {
@@ -584,11 +774,12 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
                           </div>
                         </div>
 
-                        <button
+                        <motion.button
                           type="button"
+                          whileTap={{ scale: 0.94 }}
                           disabled={isApplied || isApplying || !isOnline}
                           onClick={() => void handleApplyCard(msg.id, idx, action)}
-                          className={`min-h-[36px] px-3.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition cursor-pointer ${
+                          className={`min-h-[38px] px-3.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition cursor-pointer ${
                             isApplied
                               ? 'bg-[#E6F6EE] text-[#1E7A4F]'
                               : 'bg-[#FBC94A] hover:bg-[#F5BE32] text-[#1A1B2E] border-b-2 border-[#D49D1F]'
@@ -607,16 +798,52 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
                           ) : (
                             <span>Apply Now</span>
                           )}
-                        </button>
+                        </motion.button>
                       </div>
                     );
                   })}
                 </div>
               )}
-            </div>
+            </motion.div>
           ))}
+
+          {/* Live Staged Ambient Thinking Bubble while Charlie shapes a plan */}
+          {busy && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, ease: EASE_PREMIUM }}
+              className="flex items-start"
+            >
+              <div className="rounded-2xl rounded-bl-sm bg-[#F7F6FF] border border-[#E8E4FA] px-3.5 py-2.5 inline-flex items-center gap-2.5 text-xs font-semibold text-[#4332C8]">
+                <span className="inline-flex items-center gap-1" aria-hidden="true">
+                  <motion.span
+                    className="w-1.5 h-1.5 rounded-full bg-[#5B4BE7]"
+                    animate={{ y: [0, -3, 0], opacity: [0.4, 1, 0.4] }}
+                    transition={{ repeat: Infinity, duration: 0.9, ease: 'easeInOut' }}
+                  />
+                  <motion.span
+                    className="w-1.5 h-1.5 rounded-full bg-[#818CF8]"
+                    animate={{ y: [0, -3, 0], opacity: [0.4, 1, 0.4] }}
+                    transition={{ repeat: Infinity, duration: 0.9, delay: 0.18, ease: 'easeInOut' }}
+                  />
+                  <motion.span
+                    className="w-1.5 h-1.5 rounded-full bg-[#FBC94A]"
+                    animate={{ y: [0, -3, 0], opacity: [0.4, 1, 0.4] }}
+                    transition={{ repeat: Infinity, duration: 0.9, delay: 0.36, ease: 'easeInOut' }}
+                  />
+                </span>
+                <span>{AMBIENT_THINKING_STAGES[thinkingStageIdx]}</span>
+              </div>
+            </motion.div>
+          )}
+
           <div ref={scrollEndRef} />
         </div>
+        </>
+        )}
+          </motion.div>
+        </AnimatePresence>
       </div>
     </BottomSheet>
   );

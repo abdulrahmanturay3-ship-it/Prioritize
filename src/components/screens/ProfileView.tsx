@@ -1,50 +1,57 @@
-import React, { useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
   Bell,
   BellRing,
   Briefcase,
+  Camera,
   Check,
   CheckCircle2,
   ChevronRight,
   Clock,
-  Crown,
   Download,
   FileText,
   Flame,
-  Globe,
   Heart,
-  Lock,
   LogOut,
+  Mail,
   MessageSquare,
   Mic,
+  Monitor,
+  Moon,
   Pencil,
-  RefreshCw,
   Repeat,
   Shield,
   ShieldCheck,
-  Sliders,
   Sparkles,
+  Sun,
+  Sunrise,
+  Trash2,
+  Upload,
   Volume2,
-  WifiOff,
 } from 'lucide-react';
 import type { AlarmSoundStyle, DayCapacitySummary, WorkspaceState } from '../../domain/types';
+import type { ResolvedTheme, ThemePreference } from '../../domain/theme';
 import type { ExecutionLearningSummary } from '../../domain/executionLearning';
 import {
   HOBBY_CATALOG,
   LIKES_CATALOG,
   type PersonalIdentityProfile,
 } from '../../domain/userProfile';
-import { evaluatePaywallMoment } from '../../domain/paywallTrigger';
 import type { TiltAngles } from '../../domain/devicePhysics';
 import { computeDashboardAnalytics } from '../../domain/insightsMetrics';
+import { OFFICIAL_APP_EMAIL } from '../../domain/appRoutes';
 import { formatDurationHuman, formatLocalDateKey, formatMinutesAsClock } from '../../domain/scheduler';
+import { formatMinutesTo12h } from '../../domain/blueprint';
 import { ALARM_SOUND_OPTIONS, playStartPingSound } from '../../lib/alarmAudio';
+import { isSfxEnabled, playSfx, setSfxEnabled } from '../../lib/appSfx';
+import { processAvatarImageFile } from '../../lib/avatarUpload';
 import { PWAInstallCard } from '../PWAInstallCard';
 import { BottomSheet } from '../primitives/BottomSheet';
+import { CharlieBlue } from '../CharlieBlue';
 import { TopographicContourOverlay } from '../artwork/TopographicHeroCanvas';
+import { DayBoundsSheet } from '../../features/timeline/DayBoundsSheet';
 
 export type ProToolId = 'jarvis' | 'habits' | 'routines' | 'insights';
 
@@ -56,14 +63,16 @@ interface ProfileViewProps {
   isOnline: boolean;
   pushPermission: NotificationPermission | 'unsupported';
   pushSubscribed: boolean;
-  simClockOffsetMinutes: number;
-  simOffline: boolean;
   onUpdateSettings: (updates: {
     displayName?: string;
+    bio?: string;
+    avatarUrl?: string;
     careerTitle?: string;
     hobbies?: string[];
     likes?: string[];
     motto?: string;
+    wakeMinutes?: number;
+    sleepMinutes?: number;
     workStartMinutes?: number;
     workEndMinutes?: number;
     bufferMinutes?: number;
@@ -78,76 +87,26 @@ interface ProfileViewProps {
   onOpenPaywall: (reason?: string) => void;
   onOpenProTool: (tool: ProToolId) => void;
   onOpenLiveVoice?: () => void;
-  onOpenSearchPlan?: () => void;
   onOpenLegal: (tab: 'privacy' | 'terms') => void;
   onOpenFeedback: () => void;
   isPro: boolean;
-  canToggleProPreview: boolean;
-  proPreviewEnabled: boolean;
-  onToggleProPreview: (next: boolean) => void;
   onExportJson: () => Promise<void>;
   onDeleteAccount: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onSignInGoogle: () => Promise<void>;
+  onOpenAuthModal?: () => void;
   authError?: string | null;
   authLoading?: boolean;
-  onSetSimClockOffset: (minutes: number) => void;
-  onToggleSimOffline: () => void;
-  onSimulateOverload: () => void;
   onLoadSampleDay: () => Promise<void>;
   onReplayOnboarding?: () => void;
   learningSummary?: ExecutionLearningSummary;
   identityProfile?: PersonalIdentityProfile;
   onUpdateIdentityProfile?: (next: PersonalIdentityProfile) => void;
   deviceTilt?: TiltAngles;
+  themePreference?: ThemePreference;
+  resolvedTheme?: ResolvedTheme;
+  onChangeTheme?: (next: ThemePreference) => void;
 }
-
-const PRO_TOOLS: Array<{
-  id: ProToolId;
-  title: string;
-  subtitle: string;
-  Icon: React.ComponentType<{ className?: string }>;
-  accentBg: string;
-  accentText: string;
-  lockReason: string;
-}> = [
-  {
-    id: 'jarvis',
-    title: 'Jarvis Assistant',
-    subtitle: 'Replan your day by voice or text',
-    Icon: Sparkles,
-    accentBg: 'bg-[#ECE9FF]',
-    accentText: 'text-[#4332C8]',
-    lockReason: 'Unlock Jarvis AI Assistant to add tasks and reorganize your day in plain language.',
-  },
-  {
-    id: 'habits',
-    title: 'Daily Habits',
-    subtitle: 'Track streaks and recurring goals',
-    Icon: Flame,
-    accentBg: 'bg-[#FFF3DC]',
-    accentText: 'text-[#B86E14]',
-    lockReason: 'Unlock Daily Habits to build consistent daily routines and track streaks.',
-  },
-  {
-    id: 'routines',
-    title: 'Routines Timetable',
-    subtitle: 'Auto-schedule weekly wake-to-sleep blocks',
-    Icon: Repeat,
-    accentBg: 'bg-[#E6F6EE]',
-    accentText: 'text-[#1E7A4F]',
-    lockReason: 'Unlock Repeating Routines to automate your daily morning, work, and evening timetable.',
-  },
-  {
-    id: 'insights',
-    title: '30-Day Insights',
-    subtitle: 'Consistency heatmap and time accuracy',
-    Icon: BarChart3,
-    accentBg: 'bg-[#FDECEF]',
-    accentText: 'text-[#C6365A]',
-    lockReason: 'Unlock 30-Day Insights to inspect focus accuracy, peak hours, and consistency heatmaps.',
-  },
-];
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   workspace,
@@ -157,37 +116,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   isOnline,
   pushPermission,
   pushSubscribed,
-  simClockOffsetMinutes,
-  simOffline,
   onUpdateSettings,
   onTestStartPing,
   onEnablePush,
   onTestPush,
-  onOpenPaywall,
   onOpenProTool,
   onOpenLiveVoice,
-  onOpenSearchPlan,
   onOpenLegal,
   onOpenFeedback,
-  isPro,
-  canToggleProPreview,
-  proPreviewEnabled,
-  onToggleProPreview,
   onExportJson,
   onDeleteAccount,
   onSignOut,
   onSignInGoogle,
+  onOpenAuthModal,
   authError,
   authLoading = false,
-  onSetSimClockOffset,
-  onToggleSimOffline,
-  onSimulateOverload,
   onLoadSampleDay,
   onReplayOnboarding,
   learningSummary,
   identityProfile,
   onUpdateIdentityProfile,
   deviceTilt = { rotateX: 0, rotateY: 0 },
+  themePreference = 'light',
+  resolvedTheme = 'light',
+  onChangeTheme,
 }) => {
   const { user } = workspace;
 
@@ -214,27 +166,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     () => workspace.tasks.filter((t) => t.status === 'INBOX' || t.status === 'READY').length,
     [workspace.tasks]
   );
-  const totalCompletedTasks = useMemo(
-    () => workspace.tasks.filter((t) => t.status === 'COMPLETED').length,
-    [workspace.tasks]
-  );
-  const customListCount = useMemo(
-    () => workspace.projects.filter((p) => !p.isInbox).length,
-    [workspace.projects]
-  );
-
   const [selectedDayIdx, setSelectedDayIdx] = useState(
     Math.max(0, analytics.last7DaysHistory.length - 1)
   );
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showDayBoundsModal, setShowDayBoundsModal] = useState(false);
   const [showWorkModal, setShowWorkModal] = useState(false);
   const [showBufferModal, setShowBufferModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [showTestingTools, setShowTestingTools] = useState(false);
-  const [nudgeDismissed, setNudgeDismissed] = useState(false);
-  const [pointerTilt, setPointerTilt] = useState<TiltAngles>({ rotateX: 0, rotateY: 0 });
+  const [sfxEnabled, setSfxEnabledState] = useState<boolean>(() => isSfxEnabled());
+
+  const effectiveAvatarUrl = isAuthenticated
+    ? user.avatarUrl || ''
+    : user.avatarUrl || identityProfile?.avatarUrl || '';
+  const effectiveBio = isAuthenticated
+    ? (user.bio ?? '').trim()
+    : (user.bio ?? identityProfile?.bio ?? '').trim();
+
+  const quickAvatarInputRef = useRef<HTMLInputElement | null>(null);
+  const modalAvatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const [editName, setEditName] = useState(user.displayName);
+  const [editBio, setEditBio] = useState(effectiveBio);
+  const [editAvatarUrl, setEditAvatarUrl] = useState(effectiveAvatarUrl);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [editCareer, setEditCareer] = useState(
     identityProfile?.careerRole || user.careerTitle || ''
   );
@@ -244,31 +200,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [workStartHour, setWorkStartHour] = useState(Math.floor(user.workStartMinutes / 60));
   const [workEndHour, setWorkEndHour] = useState(Math.floor(user.workEndMinutes / 60));
   const [saving, setSaving] = useState(false);
-
-  const paywallMoment = useMemo(
-    () =>
-      evaluatePaywallMoment({
-        isPro,
-        completedTasksTotal: totalCompletedTasks,
-        totalCheckIns: learningSummary?.totalCheckIns ?? 0,
-        customListCount,
-        dismissedRecently: nudgeDismissed,
-      }),
-    [isPro, totalCompletedTasks, learningSummary?.totalCheckIns, customListCount, nudgeDismissed]
-  );
-
-  const effectiveTilt: TiltAngles =
-    identityProfile?.motionTiltDepth === false
-      ? { rotateX: 0, rotateY: 0 }
-      : {
-          rotateX: deviceTilt.rotateX !== 0 ? deviceTilt.rotateX : pointerTilt.rotateX,
-          rotateY: deviceTilt.rotateY !== 0 ? deviceTilt.rotateY : pointerTilt.rotateY,
-        };
-
-  const showDevToolsGate =
-    import.meta.env.DEV &&
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('dev') === '1';
 
   const initials =
     user.displayName
@@ -285,6 +216,45 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     analytics.last7DaysHistory[selectedDayIdx] ??
     analytics.last7DaysHistory[analytics.last7DaysHistory.length - 1];
 
+  const handleQuickAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarError(null);
+    setAvatarUploading(true);
+    try {
+      const dataUrl = await processAvatarImageFile(file);
+      setEditAvatarUrl(dataUrl);
+      await onUpdateSettings({ avatarUrl: dataUrl });
+      if (identityProfile && onUpdateIdentityProfile) {
+        onUpdateIdentityProfile({
+          ...identityProfile,
+          avatarUrl: dataUrl,
+        });
+      }
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Could not upload profile picture.');
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handleModalAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarError(null);
+    setAvatarUploading(true);
+    try {
+      const dataUrl = await processAvatarImageFile(file);
+      setEditAvatarUrl(dataUrl);
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Could not upload profile picture.');
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editName.trim()) return;
@@ -292,6 +262,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     try {
       await onUpdateSettings({
         displayName: editName.trim(),
+        bio: editBio.trim(),
+        avatarUrl: editAvatarUrl,
         careerTitle: editCareer.trim() || undefined,
         hobbies: editHobbies,
         likes: editLikes,
@@ -300,6 +272,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       if (identityProfile && onUpdateIdentityProfile) {
         onUpdateIdentityProfile({
           ...identityProfile,
+          bio: editBio.trim(),
+          avatarUrl: editAvatarUrl,
           careerRole: editCareer.trim(),
           hobbies: editHobbies,
           likes: editLikes,
@@ -340,26 +314,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* 1. Personalized User Dashboard Hero with Subtle 3D Tilt Physics */}
-      <motion.section
-        aria-label="User dashboard overview"
-        animate={{
-          rotateX: effectiveTilt.rotateX,
-          rotateY: effectiveTilt.rotateY,
-        }}
-        transition={{
-          rotateX: { type: 'spring', stiffness: 260, damping: 20 },
-          rotateY: { type: 'spring', stiffness: 260, damping: 20 },
-        }}
-        style={{ transformPerspective: 900 }}
-        onMouseMove={(e) => {
-          if (identityProfile?.motionTiltDepth === false) return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
-          const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
-          setPointerTilt({ rotateX: -ny * 4, rotateY: nx * 4 });
-        }}
-        onMouseLeave={() => setPointerTilt({ rotateX: 0, rotateY: 0 })}
+      {/* 1. Executive Profile & Settings Hero */}
+      <section
+        aria-label="User settings overview"
         className="relative overflow-hidden rounded-[26px] bg-gradient-to-br from-[#4332C8] via-[#5B4BE7] to-[#7D5FF6] text-white p-5 shadow-lg shadow-[#5B4BE7]/20"
       >
         <TopographicContourOverlay variant="dashboard" />
@@ -367,8 +324,36 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="relative z-10 flex flex-col gap-3">
           <div className="flex items-start justify-between gap-2.5">
             <div className="flex items-center gap-3 min-w-0 flex-1">
-              <div className="w-12 h-12 rounded-2xl bg-white/18 border border-white/25 text-white font-extrabold text-base flex items-center justify-center shrink-0 shadow-sm">
-                {initials}
+              <div className="relative shrink-0">
+                <input
+                  ref={quickAvatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  aria-label="Upload profile picture"
+                  onChange={(e) => void handleQuickAvatarFile(e)}
+                  className="sr-only"
+                />
+                <button
+                  type="button"
+                  disabled={!isOnline || avatarUploading}
+                  onClick={() => quickAvatarInputRef.current?.click()}
+                  aria-label="Change profile picture"
+                  title="Upload profile picture"
+                  className="relative w-14 h-14 rounded-2xl bg-white/18 hover:bg-white/25 border-2 border-white/35 text-white font-extrabold text-base flex items-center justify-center shrink-0 shadow-sm overflow-hidden transition cursor-pointer group"
+                >
+                  {effectiveAvatarUrl ? (
+                    <img
+                      src={effectiveAvatarUrl}
+                      alt={`${user.displayName} profile photo`}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span>{initials}</span>
+                  )}
+                  <span className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-full bg-[#FBC94A] text-[#1A1B2E] flex items-center justify-center shadow-xs ring-2 ring-[#4734CE]">
+                    <Camera className="w-2.5 h-2.5" strokeWidth={2.5} />
+                  </span>
+                </button>
               </div>
               <div className="min-w-0 flex-1">
                 <h1 className="text-xl font-extrabold tracking-tight leading-tight truncate">
@@ -385,6 +370,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               disabled={!isOnline}
               onClick={() => {
                 setEditName(user.displayName);
+                setEditBio(effectiveBio);
+                setEditAvatarUrl(effectiveAvatarUrl);
+                setAvatarError(null);
                 setEditCareer(identityProfile?.careerRole || user.careerTitle || '');
                 setEditHobbies(identityProfile?.hobbies ?? []);
                 setEditLikes(identityProfile?.likes ?? []);
@@ -400,12 +388,50 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           </div>
 
+          {avatarError && !showProfileModal && (
+            <div
+              role="alert"
+              className="rounded-xl bg-black/25 border border-white/25 px-3 py-1.5 text-[11px] font-bold text-[#FFE49B]"
+            >
+              {avatarError}
+            </div>
+          )}
+
+          {/* Biography Display */}
+          {effectiveBio ? (
+            <p
+              data-testid="profile-bio-text"
+              className="text-xs text-white/95 leading-relaxed bg-white/10 border border-white/18 rounded-2xl px-3.5 py-2.5 whitespace-pre-line"
+            >
+              {effectiveBio}
+            </p>
+          ) : (
+            <button
+              type="button"
+              disabled={!isOnline}
+              onClick={() => {
+                setEditName(user.displayName);
+                setEditBio('');
+                setEditAvatarUrl(effectiveAvatarUrl);
+                setAvatarError(null);
+                setEditCareer(identityProfile?.careerRole || user.careerTitle || '');
+                setEditHobbies(identityProfile?.hobbies ?? []);
+                setEditLikes(identityProfile?.likes ?? []);
+                setEditMotto(identityProfile?.motto ?? '');
+                setShowProfileModal(true);
+              }}
+              className="text-left text-xs text-white/80 hover:text-white bg-white/10 hover:bg-white/16 border border-dashed border-white/30 rounded-2xl px-3.5 py-2.5 transition cursor-pointer"
+            >
+              + Add a short biography about yourself
+            </button>
+          )}
+
           <div
             className="flex items-center gap-1.5 min-w-0 text-[11px] font-bold text-white/85"
-            title={`${isPro ? 'Prioritize Pro' : 'Free Plan'}${isAuthenticated && user.email ? ` · ${user.email}` : ''}`}
+            title={`Founding Tester Pass · All tools included${isAuthenticated && user.email ? ` · ${user.email}` : ''}`}
           >
             <span className="shrink-0 whitespace-nowrap">
-              {isPro ? 'Prioritize Pro' : 'Free Plan'}
+              Founding Tester Pass · All tools included
             </span>
             {isAuthenticated && user.email && (
               <>
@@ -443,53 +469,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               )}
             </div>
           )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => onOpenPaywall()}
-              className="min-h-[38px] bg-[#FBC94A] hover:bg-[#F5BE32] text-[#1A1B2E] font-extrabold text-xs px-3.5 py-2 rounded-xl border-b-[3px] border-[#D49D1F] inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
-            >
-              <Crown className="w-3.5 h-3.5 shrink-0" />
-              <span>{isPro ? 'Manage Pro Plan' : 'Upgrade to Pro'}</span>
-            </button>
-
-            {/* Clean Free / Pro Preview Toggle when testing locally or before Stripe keys are added */}
-            {canToggleProPreview && (
-              <div
-                role="group"
-                aria-label="Switch plan view"
-                className="inline-flex items-center rounded-xl bg-black/20 p-0.5 border border-white/20"
-              >
-                <button
-                  type="button"
-                  onClick={() => onToggleProPreview(false)}
-                  aria-pressed={!proPreviewEnabled}
-                  className={`min-h-[32px] px-3 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
-                    !proPreviewEnabled
-                      ? 'bg-white text-[#4332C8] shadow-xs'
-                      : 'text-white/80 hover:text-white'
-                  }`}
-                >
-                  Free
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleProPreview(true)}
-                  aria-pressed={proPreviewEnabled}
-                  className={`min-h-[32px] px-3 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
-                    proPreviewEnabled
-                      ? 'bg-[#FBC94A] text-[#1A1B2E] shadow-xs'
-                      : 'text-white/80 hover:text-white'
-                  }`}
-                >
-                  Pro Preview
-                </button>
-              </div>
-            )}
-          </div>
         </div>
-      </motion.section>
+      </section>
 
       {/* Account Authentication & Cloud Sync Card */}
       {!isAuthenticated && (
@@ -507,8 +488,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   Previewing locally on this device
                 </h2>
                 <p className="text-xs text-[#52546E] mt-0.5 leading-relaxed">
-                  Sign in with Google to save your tasks to your private account, sync across
-                  devices, and unlock Live Voice &amp; Web Search planning.
+                  Create a free account or sign in with Email, Google, or Facebook to keep your
+                  schedule private, synced across devices, and connected to Charlie Blue.
                 </p>
               </div>
             </div>
@@ -525,48 +506,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           <button
             type="button"
+            data-testid="settings-open-auth-btn"
             disabled={authLoading || !isOnline}
-            onClick={() => void onSignInGoogle()}
+            onClick={() => (onOpenAuthModal ? onOpenAuthModal() : void onSignInGoogle())}
             className="w-full min-h-[44px] rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] disabled:opacity-60 text-white text-xs font-extrabold transition cursor-pointer"
           >
-            {authLoading ? 'Signing in...' : 'Sign in with Google to Save & Sync'}
+            {authLoading ? 'Signing in...' : 'Create Account or Sign In'}
           </button>
         </section>
       )}
 
-      {/* Smart Contextual Paywall Milestone Card (Value-First Timing) */}
-      {paywallMoment.shouldNudge && (
-        <section
-          aria-label="Pro momentum upgrade suggestion"
-          className="rounded-[22px] bg-linear-to-r from-[#FFF8E4] via-[#FFF3D1] to-[#F7F3FF] border border-[#F2DDA3] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-        >
-          <div className="min-w-0 space-y-1">
-            <div className="flex items-start gap-1.5 text-xs font-extrabold text-[#9E5B08] leading-snug">
-              <Crown className="w-3.5 h-3.5 text-[#D97706] shrink-0 mt-0.5" />
-              <span>{paywallMoment.headline}</span>
-            </div>
-            <p className="text-xs text-[#52546E] leading-relaxed">{paywallMoment.body}</p>
-          </div>
-          <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 sm:gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => onOpenPaywall(paywallMoment.body)}
-              className="min-h-[36px] px-3.5 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-xs font-extrabold whitespace-nowrap transition cursor-pointer"
-            >
-              {paywallMoment.ctaLabel}
-            </button>
-            <button
-              type="button"
-              onClick={() => setNudgeDismissed(true)}
-              className="text-[11px] font-bold text-[#7A7C98] hover:underline whitespace-nowrap cursor-pointer"
-            >
-              Maybe later
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* 2 & 3. Desktop 2-Column Overview: Task Summary + Pro Power Tools */}
+      {/* 2 & 3. Desktop 2-Column Overview: Task Summary + Add-Ons & Tools */}
       <div
         data-testid="dashboard-overview-grid"
         className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start"
@@ -732,153 +682,292 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         )}
       </section>
 
-      {/* 3. Structured Pro Power Tools Hub */}
+      {/* 3. Founding Tester Pass Price-Anchor + Add-Ons Hub */}
       <section
-        aria-label="Pro power tools"
+        aria-label="Add-ons and tools"
         className="lg:col-span-5 bg-white border border-[#E8E6F5] rounded-[24px] p-4 sm:p-5 space-y-3.5"
       >
-        <div className="flex items-start justify-between gap-2.5">
+        {/* Founding 50 Price-Anchor Reveal Card */}
+        <div
+          data-testid="profile-founding-pass-card"
+          className="rounded-2xl bg-[#151628] text-white p-4 space-y-2.5 border border-[#2B2F55]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold text-[#FBC94A]">
+              Prioritize Beta · Founding Cohort (50 Spots)
+            </span>
+          </div>
+
+          <div className="flex items-baseline justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-extrabold text-white">Prioritize Pro</div>
+              <div className="text-[11px] font-medium text-white/75">
+                AI Voice &amp; Unlimited Smart Rebalancing
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="text-xs font-bold text-white/50 line-through tabular-nums">
+                $6.99/mo
+              </div>
+              <div className="text-lg font-extrabold text-[#FBC94A] tabular-nums leading-tight">
+                $0.00
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-white/12 flex items-center justify-between gap-2">
+            <p className="text-[11px] text-white/80 leading-snug">
+              <span className="font-extrabold text-white">Founding Tester Pass</span> — Pro
+              unlocked for life in exchange for honest feedback.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenFeedback}
+              className="min-h-[32px] px-2.5 rounded-lg bg-white/12 hover:bg-white/20 text-white text-[11px] font-extrabold shrink-0 transition cursor-pointer whitespace-nowrap"
+            >
+              Give Feedback
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-start justify-between gap-2.5 pt-0.5">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-extrabold text-[#1A1B2E]">Pro Power Tools</h2>
+            <h2 className="text-base font-extrabold text-[#1A1B2E]">Charlie Blue Hub</h2>
             <p className="text-xs text-[#52546E] mt-0.5">
-              {isPro
-                ? 'All advanced execution tools unlocked and organized here.'
-                : 'Keep Home simple. Unlock advanced tools when you need them.'}
+              Voice planning, daily habits, learned routines &amp; 30-day insights in one place.
             </p>
           </div>
-          <span
-            className={`text-[11px] font-extrabold shrink-0 whitespace-nowrap pt-0.5 ${
-              isPro ? 'text-[#1E7A4F]' : 'text-[#5B4BE7]'
-            }`}
-          >
-            {isPro ? 'Unlocked' : 'Pro'}
+          <span className="text-[11px] font-extrabold shrink-0 whitespace-nowrap pt-0.5 text-[#1E7A4F]">
+            Unlocked
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
-          {onOpenLiveVoice && (
-            <button
-              type="button"
-              onClick={() => {
-                if (isPro) {
-                  onOpenLiveVoice();
-                } else {
-                  onOpenPaywall(
-                    'Upgrade to Prioritize Pro to talk hands-free with Live Voice planning.'
-                  );
-                }
-              }}
-              className="rounded-2xl bg-[#FAF9FF] hover:bg-[#F3F0FF] border border-[#EAE6FA] p-3.5 flex items-center justify-between gap-3 text-left transition cursor-pointer"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-10 h-10 rounded-xl bg-[#ECE9FF] text-[#4332C8] flex items-center justify-center shrink-0">
-                  <Mic className="w-[18px] h-[18px]" />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-sm font-extrabold text-[#1A1B2E] truncate">
-                    Live Voice Session
-                  </div>
-                  <div className="text-[11px] font-medium text-[#52546E] line-clamp-1">
-                    Real-time voice planning &amp; task capture
-                  </div>
+        {/* Single Unified Flagship Charlie Blue Pro Hub Card */}
+        <div
+          data-testid="settings-charlie-hub-card"
+          className="rounded-2xl bg-linear-to-br from-[#F4F2FF] via-[#FAF9FF] to-[#EEF4FF] border-2 border-[#DCD6FA] p-4 space-y-3.5"
+        >
+          <button
+            type="button"
+            data-testid="settings-open-charlie-hub-btn"
+            onClick={() => onOpenProTool('jarvis')}
+            className="w-full flex items-center justify-between gap-3 text-left cursor-pointer group"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-12 h-12 rounded-2xl bg-[#E8F1FF] border border-[#CFE0FF] flex items-center justify-center shrink-0 overflow-visible">
+                <CharlieBlue size={44} mood="greeting" interactive={false} />
+              </span>
+              <div className="min-w-0">
+                <div className="text-sm font-extrabold text-[#1A1B2E] group-hover:text-[#4332C8] transition">
+                  Charlie Blue · AI Hub
+                </div>
+                <div className="text-[11px] font-semibold text-[#52546E] leading-snug mt-0.5">
+                  Voice planning, daily habits, learned routines &amp; 30-day patterns.
                 </div>
               </div>
-              {isPro ? (
-                <ChevronRight className="w-4 h-4 text-[#5B4BE7] shrink-0" />
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#5B4BE7] shrink-0">
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Pro</span>
-                </span>
-              )}
-            </button>
-          )}
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#5B4BE7] shrink-0" />
+          </button>
 
-          {onOpenSearchPlan && (
+          {/* Direct 1-tap shortcuts into each tab of Charlie Blue */}
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#E6E2FA]">
             <button
               type="button"
-              onClick={() => {
-                if (isPro) {
-                  onOpenSearchPlan();
-                } else {
-                  onOpenPaywall(
-                    'Upgrade to Prioritize Pro to research live topics and build action plans with Google Search.'
-                  );
-                }
-              }}
-              className="rounded-2xl bg-[#FAF9FF] hover:bg-[#F3F0FF] border border-[#EAE6FA] p-3.5 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+              data-testid="settings-hub-voice-btn"
+              onClick={() => (onOpenLiveVoice ? onOpenLiveVoice() : onOpenProTool('jarvis'))}
+              className="min-h-[42px] px-2.5 py-2 rounded-xl bg-white hover:bg-[#ECE9FF] border border-[#E2DDF8] flex items-center gap-2 text-left transition cursor-pointer"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-10 h-10 rounded-xl bg-[#ECE9FF] text-[#4332C8] flex items-center justify-center shrink-0">
-                  <Globe className="w-[18px] h-[18px]" />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-sm font-extrabold text-[#1A1B2E] truncate">
-                    Web Search Plan
-                  </div>
-                  <div className="text-[11px] font-medium text-[#52546E] line-clamp-1">
-                    Live research with sources &amp; task steps
-                  </div>
-                </div>
+              <span className="w-7 h-7 rounded-lg bg-[#ECE9FF] text-[#4332C8] flex items-center justify-center shrink-0">
+                <Mic className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-[#1A1B2E]">Voice</div>
+                <div className="text-[10px] font-semibold text-[#6A6C89]">Live session</div>
               </div>
-              {isPro ? (
-                <ChevronRight className="w-4 h-4 text-[#5B4BE7] shrink-0" />
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#5B4BE7] shrink-0">
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Pro</span>
-                </span>
-              )}
             </button>
-          )}
 
-          {PRO_TOOLS.map(({ id, title, subtitle, Icon, accentBg, accentText, lockReason }) => (
             <button
-              key={id}
               type="button"
-              onClick={() => {
-                if (isPro) {
-                  onOpenProTool(id);
-                } else {
-                  onOpenPaywall(lockReason);
-                }
-              }}
-              className="rounded-2xl bg-[#FAF9FF] hover:bg-[#F3F0FF] border border-[#EAE6FA] p-3.5 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+              data-testid="settings-hub-habits-btn"
+              onClick={() => onOpenProTool('habits')}
+              className="min-h-[42px] px-2.5 py-2 rounded-xl bg-white hover:bg-[#FFF6E5] border border-[#E2DDF8] flex items-center gap-2 text-left transition cursor-pointer"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <span
-                  className={`w-10 h-10 rounded-xl ${accentBg} ${accentText} flex items-center justify-center shrink-0`}
-                >
-                  <Icon className="w-[18px] h-[18px]" />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-sm font-extrabold text-[#1A1B2E] truncate">{title}</div>
-                  <div className="text-[11px] font-medium text-[#52546E] line-clamp-1">
-                    {subtitle}
-                  </div>
+              <span className="w-7 h-7 rounded-lg bg-[#FFF3DC] text-[#B86E14] flex items-center justify-center shrink-0">
+                <Flame className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-[#1A1B2E]">Habits</div>
+                <div className="text-[10px] font-semibold text-[#6A6C89] tabular-nums">
+                  {(workspace.habits ?? []).filter((h) => h.isActive).length} active
                 </div>
               </div>
-
-              {isPro ? (
-                <ChevronRight className="w-4 h-4 text-[#5B4BE7] shrink-0" />
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#5B4BE7] shrink-0">
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Pro</span>
-                </span>
-              )}
             </button>
-          ))}
+
+            <button
+              type="button"
+              data-testid="settings-hub-routines-btn"
+              onClick={() => onOpenProTool('routines')}
+              className="min-h-[42px] px-2.5 py-2 rounded-xl bg-white hover:bg-[#EAF8F1] border border-[#E2DDF8] flex items-center gap-2 text-left transition cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-lg bg-[#E6F6EE] text-[#1E7A4F] flex items-center justify-center shrink-0">
+                <Repeat className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-[#1A1B2E]">Routines</div>
+                <div className="text-[10px] font-semibold text-[#6A6C89] tabular-nums">
+                  {(workspace.routines ?? []).filter((r) => r.isActive).length} slots
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              data-testid="settings-hub-insights-btn"
+              onClick={() => onOpenProTool('insights')}
+              className="min-h-[42px] px-2.5 py-2 rounded-xl bg-white hover:bg-[#FDECEF] border border-[#E2DDF8] flex items-center gap-2 text-left transition cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-lg bg-[#FDECEF] text-[#C6365A] flex items-center justify-center shrink-0">
+                <BarChart3 className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-[#1A1B2E]">Insights</div>
+                <div className="text-[10px] font-semibold text-[#6A6C89] tabular-nums">
+                  {analytics.currentStreakDays}d streak
+                </div>
+              </div>
+            </button>
+          </div>
         </div>
       </section>
       </div>
 
       {/* 4. Settings & Support 2-Column Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Left Column: Reminders & Alarms */}
+        {/* Left Column: Appearance + Reminders & Alarms */}
         <div className="space-y-4">
+          {onChangeTheme && (
+            <div
+              data-testid="profile-theme-card"
+              className="bg-white border border-[#E8E6F5] rounded-[24px] p-5 space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold text-[#1A1B2E]">Appearance</h2>
+                  <p className="text-xs text-[#52546E] mt-0.5">
+                    Switch between crisp Light and Obsidian Midnight dark mode.
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#4332C8] shrink-0">
+                  {resolvedTheme === 'dark' ? 'Obsidian' : 'Light'}
+                </span>
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label="App theme mode"
+                className="grid grid-cols-3 gap-2"
+              >
+                {(
+                  [
+                    {
+                      id: 'light',
+                      label: 'Light',
+                      hint: 'Bright day',
+                      Icon: Sun,
+                    },
+                    {
+                      id: 'dark',
+                      label: 'Obsidian',
+                      hint: 'Midnight gold',
+                      Icon: Moon,
+                    },
+                    {
+                      id: 'system',
+                      label: 'System',
+                      hint: 'Auto match',
+                      Icon: Monitor,
+                    },
+                  ] as const
+                ).map(({ id, label, hint, Icon }) => {
+                  const selected = themePreference === id;
+                  const isObsidianBtn = id === 'dark';
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => onChangeTheme(id)}
+                      className={`min-h-[62px] rounded-2xl p-2.5 border text-left transition flex flex-col justify-between gap-1.5 cursor-pointer ${
+                        selected
+                          ? isObsidianBtn
+                            ? 'bg-[#151628] border-[#FBC94A] text-white shadow-sm'
+                            : 'bg-[#5B4BE7] border-[#4938D6] text-white shadow-sm'
+                          : 'bg-[#F6F4FF] border-[#E8E6F5] hover:border-[#5B4BE7]/45 text-[#1A1B2E]'
+                      }`}
+                    >
+                      <Icon
+                        className={`w-4 h-4 ${
+                          selected
+                            ? isObsidianBtn
+                              ? 'text-[#FBC94A]'
+                              : 'text-white'
+                            : isObsidianBtn
+                              ? 'text-[#5B4BE7]'
+                              : 'text-[#52546E]'
+                        }`}
+                      />
+                      <div>
+                        <div className="text-xs font-extrabold leading-tight">{label}</div>
+                        <div
+                          className={`text-[10px] font-semibold leading-tight mt-0.5 ${
+                            selected ? 'text-white/75' : 'text-[#767894]'
+                          }`}
+                        >
+                          {hint}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="bg-white border border-[#E8E6F5] rounded-[24px] p-5 space-y-4">
-            <h2 className="text-base font-extrabold text-[#1A1B2E]">Reminders &amp; Alarms</h2>
+            <h2 className="text-base font-extrabold text-[#1A1B2E]">Day Rhythm &amp; Reminders</h2>
+
+            {/* Dedicated Wake Up & Sleep Boundary Control */}
+            <button
+              type="button"
+              data-testid="profile-wake-sleep-btn"
+              disabled={!isOnline}
+              onClick={() => setShowDayBoundsModal(true)}
+              className="w-full rounded-2xl bg-linear-to-r from-[#FFF9EB] via-[#FAF7FF] to-[#F3F0FF] hover:from-[#FFF3D6] hover:to-[#EAE4FF] border border-[#E6E0F8] disabled:opacity-60 p-3.5 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-white border border-[#EAE4FA] text-[#B86E14] flex items-center justify-center shrink-0 shadow-2xs">
+                  <Sunrise className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#52546E]">Wake Up &amp; Sleep</div>
+                  <div
+                    data-testid="profile-wake-sleep-value"
+                    className="text-sm font-extrabold text-[#1A1B2E] mt-0.5 tabular-nums truncate"
+                  >
+                    {formatMinutesTo12h(user.wakeMinutes ?? 420)} –{' '}
+                    {formatMinutesTo12h(user.sleepMinutes ?? 1380)}
+                    {(user.sleepMinutes ?? 1380) <= (user.wakeMinutes ?? 420)
+                      ? ' (next day)'
+                      : ''}
+                  </div>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#4734CE] bg-white border border-[#DFDAFA] px-2.5 py-1 rounded-xl shrink-0">
+                <Pencil className="w-3 h-3" />
+                <span>Edit</span>
+              </span>
+            </button>
 
             <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
               <button
@@ -891,7 +980,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 }}
                 className="min-w-0 bg-[#F3F1FF] hover:bg-[#E7E3FF] disabled:opacity-60 rounded-2xl p-3 sm:p-3.5 text-left transition cursor-pointer"
               >
-                <div className="text-xs font-bold text-[#52546E] truncate">Active Hours</div>
+                <div className="text-xs font-bold text-[#52546E] truncate">Focus Hours</div>
                 <div className="text-[13px] sm:text-sm font-extrabold text-[#4734CE] mt-1 tabular-nums leading-snug">
                   {formatMinutesAsClock(user.workStartMinutes)} –{' '}
                   {formatMinutesAsClock(user.workEndMinutes)}
@@ -917,9 +1006,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <div className="flex items-center gap-3 min-w-0">
                     <BellRing className="w-4 h-4 text-[#5B4BE7] shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[#1A1B2E]">Task Alarms</div>
+                      <div className="text-sm font-bold text-[#1A1B2E]">In-App Focus Pings</div>
                       <div className="text-xs text-[#52546E]">
-                        Ring when each scheduled task starts and ends
+                        Gentle sound chimes when a scheduled block starts or finishes while Prioritize is open
                       </div>
                     </div>
                   </div>
@@ -927,7 +1016,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     type="button"
                     role="switch"
                     aria-checked={user.autopilotEnabled !== false}
-                    aria-label="Toggle Task Alarms"
+                    aria-label="Toggle In-App Focus Pings"
                     disabled={!isOnline}
                     onClick={() =>
                       void onUpdateSettings({
@@ -951,14 +1040,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       className="text-xs font-bold text-[#52546E] inline-flex items-center gap-1.5"
                     >
                       <Volume2 className="w-3.5 h-3.5 text-[#5B4BE7]" />
-                      <span>Alarm sound</span>
+                      <span>Focus ping sound</span>
                     </label>
                     <button
                       type="button"
                       onClick={onTestStartPing}
                       className="text-[11px] font-extrabold text-[#5B4BE7] hover:underline cursor-pointer"
                     >
-                      Test Full Alarm
+                      Test Focus Ping
                     </button>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1037,6 +1126,49 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
               </div>
 
+              {/* Tactile App Sound Effects (SFX) Toggle */}
+              <div className="py-3.5 space-y-2" data-testid="profile-sfx-setting">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Sparkles className="w-4 h-4 text-[#5B4BE7] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[#1A1B2E]">App Sound Effects (SFX)</div>
+                      <div className="text-xs text-[#52546E]">
+                        Tactile chimes on completion &amp; Charlie Blue reactions
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => playSfx('complete', { force: true })}
+                      className="min-h-[32px] px-2.5 rounded-lg bg-[#ECE9FF] hover:bg-[#DFDAFF] text-[#4332C8] text-[11px] font-extrabold transition cursor-pointer"
+                    >
+                      Test SFX
+                    </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={sfxEnabled}
+                      aria-label="Toggle App Sound Effects"
+                      onClick={() => {
+                        const next = !sfxEnabled;
+                        setSfxEnabledState(next);
+                        setSfxEnabled(next);
+                        if (next) playSfx('tap', { force: true });
+                      }}
+                      className={`w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0 cursor-pointer ${
+                        sfxEnabled
+                          ? 'bg-[#5B4BE7] justify-end'
+                          : 'bg-[#E8E6F5] justify-start'
+                      }`}
+                    >
+                      <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <div className="py-3.5 space-y-2">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -1058,7 +1190,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   )}
                 </div>
                 <p className="text-[11px] text-[#767894] leading-relaxed">
-                  Background phone alerts work best after installing Prioritize to your home screen.
+                  Prioritize delivers Web Push notifications and in-app focus pings. Because web
+                  apps cannot act as OS wake-up alarms when your browser is closed, install
+                  Prioritize to your Home Screen for the most reliable notifications.
                 </p>
               </div>
             </div>
@@ -1084,19 +1218,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <ChevronRight className="w-4 h-4 text-[#767894] shrink-0" />
               </button>
 
-              {onReplayOnboarding && (
-                <button
-                  type="button"
-                  onClick={onReplayOnboarding}
-                  className="w-full py-3 flex items-center justify-between gap-3 text-left cursor-pointer"
-                >
-                  <span className="flex items-center gap-3 min-w-0 text-sm font-bold text-[#1A1B2E]">
-                    <RefreshCw className="w-4 h-4 text-[#5B4BE7] shrink-0" />
-                    <span className="truncate">Re-run Quick Setup</span>
+              <a
+                href={`mailto:${OFFICIAL_APP_EMAIL}`}
+                className="w-full py-3 flex items-center justify-between gap-3 text-left"
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Mail className="w-4 h-4 text-[#5B4BE7] shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-bold text-[#1A1B2E] truncate">
+                      Contact Prioritize Support
+                    </span>
+                    <span className="block text-[11px] font-semibold text-[#52546E] truncate">
+                      {OFFICIAL_APP_EMAIL}
+                    </span>
                   </span>
-                  <ChevronRight className="w-4 h-4 text-[#767894] shrink-0" />
-                </button>
-              )}
+                </span>
+                <ChevronRight className="w-4 h-4 text-[#767894] shrink-0" />
+              </a>
 
               <button
                 type="button"
@@ -1162,96 +1300,69 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </button>
             </div>
           </div>
-
-          {showDevToolsGate && (
-            <div className="bg-white border border-[#E8E6F5] rounded-[24px] p-4 space-y-3">
-              <button
-                type="button"
-                aria-expanded={showTestingTools}
-                onClick={() => setShowTestingTools((v) => !v)}
-                className="w-full flex items-center justify-between gap-2 text-left"
-              >
-                <div className="flex items-center gap-2">
-                  <Sliders className="w-4 h-4 text-[#5B4BE7]" />
-                  <h2 className="text-sm font-extrabold text-[#1A1B2E]">Developer Diagnostics</h2>
-                </div>
-                <span className="text-[11px] font-bold text-[#5B4BE7]">
-                  {showTestingTools ? 'Hide' : 'Open'}
-                </span>
-              </button>
-
-              {showTestingTools && (
-                <div className="divide-y divide-[#F0EFFA] border-t border-[#F0EFFA]">
-                  <div className="py-3 flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#1A1B2E]">
-                      Clock Shift ({simClockOffsetMinutes}m)
-                    </span>
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onSetSimClockOffset(simClockOffsetMinutes + 75)}
-                        className="px-3 py-1 rounded-full bg-[#ECE9FF] text-[#5B4BE7] text-xs font-bold"
-                      >
-                        +75m
-                      </button>
-                      {simClockOffsetMinutes !== 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onSetSimClockOffset(0)}
-                          className="px-3 py-1 rounded-full border text-xs font-bold"
-                        >
-                          Reset
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="py-3 flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#1A1B2E]">Simulate Overload</span>
-                    <button
-                      type="button"
-                      onClick={onSimulateOverload}
-                      className="px-3 py-1 rounded-full bg-[#FFF3D6] text-[#B86E14] text-xs font-bold"
-                    >
-                      Inject +4h
-                    </button>
-                  </div>
-                  <div className="py-3 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-xs font-bold text-[#1A1B2E]">
-                      <WifiOff className="w-3.5 h-3.5" /> Offline Mode
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onToggleSimOffline}
-                      className="px-3 py-1 rounded-full bg-[#ECE9FF] text-[#5B4BE7] text-xs font-bold"
-                    >
-                      {simOffline ? 'On' : 'Off'}
-                    </button>
-                  </div>
-                  <div className="py-3 flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#1A1B2E]">Reset Sample Day</span>
-                    <button
-                      type="button"
-                      onClick={() => void onLoadSampleDay()}
-                      className="px-3 py-1 rounded-full bg-[#ECE9FF] text-[#5B4BE7] text-xs font-bold"
-                    >
-                      Reset
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
         </div>
       </div>
 
-      {/* Edit Personal Profile Modal (Name, Career, Hobbies, Likes, Motto) */}
+      {/* Edit Personal Profile Modal (Profile Picture, Name, Biography, Career, Hobbies, Likes, Motto) */}
       <BottomSheet
         open={showProfileModal}
         onClose={() => setShowProfileModal(false)}
         title="Edit Personal Profile"
-        subtitle="Personalize how Prioritize knows your career, hobbies, and rhythm."
+        subtitle="Update your profile photo, name, biography, and daily preferences."
       >
         <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-4">
+          {/* Profile Picture Upload */}
+          <div className="rounded-2xl bg-[#F7F6FF] border border-[#E6E2F8] p-3.5 flex items-center gap-3.5">
+            <div className="w-16 h-16 rounded-2xl bg-[#4734CE] text-white font-extrabold text-lg flex items-center justify-center shrink-0 overflow-hidden border-2 border-[#DCD6FA] shadow-xs">
+              {editAvatarUrl ? (
+                <img
+                  src={editAvatarUrl}
+                  alt="Profile preview"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span>{initials}</span>
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="text-xs font-extrabold text-[#1A1B2E]">Profile Picture</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={modalAvatarInputRef}
+                  id="edit-avatar-upload"
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handleModalAvatarFile(e)}
+                  className="sr-only"
+                />
+                <button
+                  type="button"
+                  disabled={avatarUploading}
+                  onClick={() => modalAvatarInputRef.current?.click()}
+                  className="min-h-[34px] px-3 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{avatarUploading ? 'Processing...' : editAvatarUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                </button>
+                {editAvatarUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setEditAvatarUrl('')}
+                    className="min-h-[34px] px-3 rounded-xl bg-white hover:bg-[#FDECEC] border border-[#E6E2F8] text-[#9C2B2B] text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove</span>
+                  </button>
+                )}
+              </div>
+              {avatarError && (
+                <p role="alert" className="text-[11px] font-bold text-[#9C2B2B]">
+                  {avatarError}
+                </p>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label
@@ -1287,6 +1398,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 className="w-full rounded-xl bg-[#F7F7FC] border border-[#E8E6F5] px-3.5 py-2.5 text-sm font-semibold text-[#1A1B2E]"
               />
             </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="edit-bio" className="block text-xs font-bold text-[#52546E]">
+                Biography
+              </label>
+              <span className="text-[11px] font-semibold text-[#7A7C98] tabular-nums">
+                {editBio.length}/280
+              </span>
+            </div>
+            <textarea
+              id="edit-bio"
+              rows={3}
+              maxLength={280}
+              value={editBio}
+              onChange={(e) => setEditBio(e.target.value)}
+              placeholder="Write a short bio about yourself, what you're working on, or your daily goals..."
+              className="w-full rounded-xl bg-[#F7F7FC] border border-[#E8E6F5] px-3.5 py-2.5 text-sm font-medium text-[#1A1B2E] resize-none leading-relaxed"
+            />
           </div>
 
           <div className="space-y-1.5">
@@ -1371,17 +1502,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </form>
       </BottomSheet>
 
-      {/* Active Hours Modal */}
+      {/* Wake Up & Sleep Boundaries Modal */}
+      <DayBoundsSheet
+        open={showDayBoundsModal}
+        onClose={() => setShowDayBoundsModal(false)}
+        wakeMinutes={user.wakeMinutes ?? 420}
+        sleepMinutes={user.sleepMinutes ?? 1380}
+        disabled={!isOnline}
+        onSave={async (next) => {
+          await onUpdateSettings(next);
+        }}
+      />
+
+      {/* Focus Hours Modal */}
       <BottomSheet
         open={showWorkModal}
         onClose={() => setShowWorkModal(false)}
-        title="Active Hours"
+        title="Focus Hours"
+        subtitle="Preferred window for auto-scheduling work & study blocks."
       >
         <form onSubmit={(e) => void handleSaveWorkWindow(e)} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="work-start-select" className="block text-xs font-bold text-[#52546E] mb-1">
-                Day starts
+                Focus starts
               </label>
               <select
                 id="work-start-select"
@@ -1398,7 +1542,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
             <div>
               <label htmlFor="work-end-select" className="block text-xs font-bold text-[#52546E] mb-1">
-                Day ends
+                Focus ends
               </label>
               <select
                 id="work-end-select"
@@ -1419,7 +1563,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             disabled={saving || workEndHour <= workStartHour}
             className="w-full min-h-[48px] bg-[#5B4BE7] hover:bg-[#4938D6] disabled:opacity-50 text-white font-extrabold text-sm rounded-2xl cursor-pointer"
           >
-            {saving ? 'Saving...' : 'Save Active Hours'}
+            {saving ? 'Saving...' : 'Save Focus Hours'}
           </button>
         </form>
       </BottomSheet>

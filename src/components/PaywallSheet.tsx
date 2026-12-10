@@ -22,11 +22,11 @@ interface PaywallSheetProps {
 
 const PRO_BENEFITS = [
   {
-    title: 'Live Voice & Web Search Planner',
-    detail: 'Talk hands-free in real time or research live topics with Google Search and add tasks in 1 tap.',
+    title: 'Live Voice Day Architect',
+    detail: 'Speak your rough day idea hands-free and let AI structure your tasks and daily routines automatically.',
   },
   {
-    title: 'Jarvis AI Assistant',
+    title: 'Charlie Blue AI Assistant',
     detail: 'Add tasks, shift blocks, and reorganize your schedule in plain English.',
   },
   {
@@ -184,7 +184,7 @@ export const PaywallSheet: React.FC<PaywallSheetProps> = ({
         {!entitlements.isPro && (
           <div className="rounded-2xl bg-[#F7F6FF] border border-[#EAE7F8] px-3.5 py-2.5 text-[11px] text-[#52546E] leading-relaxed">
             <span className="font-extrabold text-[#1A1B2E]">Free forever includes:</span>{' '}
-            Home daily timeline, monthly Calendar, focus timer, task alarms, and Upcoming lists.
+            Home daily timeline, monthly Calendar, focus timer, task alarms, and Scheduled lists.
           </div>
         )}
 

@@ -315,7 +315,7 @@ export function buildDailyBriefing(params: {
     return {
       mode: 'MIDDAY',
       headline: `Tight day ahead (+${formatDurationHuman(params.capacity.overflowMinutes)} over)`,
-      body: `You have more planned than open hours today. Let Jarvis trim or move lower-priority tasks cleanly.`,
+      body: `You have more planned than open hours today. Let Charlie Blue trim or move lower-priority tasks cleanly.`,
       ctaLabel: 'Fix My Day',
       actionKind: 'RECOVER',
     };
@@ -334,7 +334,7 @@ export function buildDailyBriefing(params: {
       body: firstTask
         ? `${taskCountLabel} and ${habitCountLabel} lined up. Start strong with "${firstTask.title}" at ${formatTimeShort(firstBlock.startAt)}.`
         : `${routineCountLabel} and ${habitCountLabel} are ready for you today.`,
-      ctaLabel: firstBlock ? 'Start First Task' : 'Open Jarvis',
+      ctaLabel: firstBlock ? 'Start First Task' : 'Open Charlie Blue',
       actionKind: firstBlock ? 'START_FIRST' : 'OPEN_JARVIS',
     };
   }

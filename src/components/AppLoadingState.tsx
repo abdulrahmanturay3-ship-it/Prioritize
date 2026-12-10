@@ -1,6 +1,9 @@
-import React from 'react';
-import { AlertTriangle, LogOut, RefreshCw, Smartphone } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { AlertTriangle, Check, LogOut, RefreshCw, Smartphone, Sparkles } from 'lucide-react';
 import { BrandMark } from './BrandMark';
+import { getLoadingJourneySnapshot } from '../domain/loadingJourney';
+import { EASE_PREMIUM, SPRING_SNAPPY } from '../lib/microInteractions';
 
 interface AppLoadingStateProps {
   mode: 'auth' | 'workspace' | 'error';
@@ -11,8 +14,10 @@ interface AppLoadingStateProps {
 }
 
 /**
- * Branded loading & resilient recovery shell for initial auth hydration and workspace fetching.
- * Prevents users from ever getting trapped on a blank text string or infinite pulsing skeleton.
+ * Branded progressive loading journey & resilient recovery shell.
+ * Replaces silent waits with clear, reassuring milestones ("Starting Prioritize...",
+ * "Getting vital data...", "Scanning habits...", "Almost ready...") and a smooth
+ * growing purple bar so users always know the app is actively working for them.
  */
 export const AppLoadingState: React.FC<AppLoadingStateProps> = ({
   mode,
@@ -21,22 +26,37 @@ export const AppLoadingState: React.FC<AppLoadingStateProps> = ({
   onContinueLocally,
   onSignOut,
 }) => {
+  const [elapsedMs, setElapsedMs] = useState(0);
+
+  useEffect(() => {
+    if (mode === 'error') return;
+    setElapsedMs(0);
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedMs(Date.now() - startedAt);
+    }, 180);
+    return () => window.clearInterval(timer);
+  }, [mode]);
+
   if (mode === 'error') {
     return (
-      <div className="flex-1 bg-[#F7F6FF] flex items-center justify-center p-6">
-        <div
+      <div className="flex-1 bg-[#F7F6FF] dark:bg-[#0D0E18] flex items-center justify-center p-6">
+        <motion.div
+          initial={{ opacity: 0, y: 12, scale: 0.97 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={SPRING_SNAPPY}
           role="alert"
-          className="w-full max-w-sm rounded-[26px] bg-white border border-[#E8E6F5] p-6 shadow-sm space-y-4 text-center"
+          className="w-full max-w-sm rounded-[26px] bg-white dark:bg-[#17192D] border border-[#E8E6F5] dark:border-[#2B2E4E] p-6 shadow-sm space-y-4 text-center"
         >
-          <div className="w-12 h-12 rounded-2xl bg-[#FFF4D6] border border-[#F3D88B] text-[#B86E14] mx-auto flex items-center justify-center">
+          <div className="w-12 h-12 rounded-2xl bg-[#FFF4D6] dark:bg-[#2B2214] border border-[#F3D88B] dark:border-[#4D3D1E] text-[#B86E14] dark:text-[#FBC94A] mx-auto flex items-center justify-center">
             <AlertTriangle className="w-6 h-6" />
           </div>
 
           <div className="space-y-1.5">
-            <h1 className="text-lg font-extrabold text-[#1A1B2E]">
+            <h1 className="text-lg font-extrabold text-[#1A1B2E] dark:text-white">
               Could not load your schedule
             </h1>
-            <p className="text-xs text-[#52546E] leading-relaxed">
+            <p className="text-xs text-[#52546E] dark:text-[#A4A8C7] leading-relaxed">
               {errorMessage ||
                 'Your connection timed out or the server is waking up. Try again in a moment.'}
             </p>
@@ -76,40 +96,151 @@ export const AppLoadingState: React.FC<AppLoadingStateProps> = ({
               </button>
             )}
           </div>
-        </div>
+        </motion.div>
       </div>
     );
   }
 
+  const journey = getLoadingJourneySnapshot(mode, elapsedMs);
+
   return (
     <div
-      className="flex-1 bg-[#F7F6FF] flex items-center justify-center p-6"
+      data-testid="app-loading-journey"
+      className="flex-1 bg-[#F7F6FF] dark:bg-[#0D0E18] flex items-center justify-center p-6"
       role="status"
       aria-live="polite"
     >
-      <div className="w-full max-w-xs rounded-[26px] bg-white border border-[#E8E6F5] p-6 shadow-xs space-y-4">
-        <div className="flex items-center gap-3">
-          <BrandMark size={34} />
-          <div className="min-w-0">
-            <div className="text-sm font-extrabold text-[#1A1B2E]">Prioritize</div>
-            <div className="text-xs font-semibold text-[#6A6C89]">
-              {mode === 'auth' ? 'Checking your session...' : 'Loading your daily timeline...'}
+      <motion.div
+        initial={{ opacity: 0, y: 10, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.28, ease: EASE_PREMIUM }}
+        className="w-full max-w-sm rounded-[28px] bg-white dark:bg-[#17192D] border border-[#E8E6F5] dark:border-[#2B2E4E] p-6 shadow-[0_14px_40px_-14px_rgba(91,75,231,0.16)] space-y-5"
+      >
+        {/* Brand Header */}
+        <div className="flex items-center gap-3.5">
+          <motion.div
+            animate={{ scale: [1, 1.05, 1] }}
+            transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+            className="w-12 h-12 rounded-2xl bg-[#F4F2FF] dark:bg-[#232645] border border-[#E4DFFA] dark:border-[#343866] flex items-center justify-center shrink-0"
+          >
+            <BrandMark size={32} />
+          </motion.div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-extrabold tracking-tight text-[#1A1B2E] dark:text-white">
+              Prioritize
             </div>
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={journey.activeStep.id}
+                data-testid="loading-journey-stage"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: EASE_PREMIUM }}
+                className="text-xs font-extrabold text-[#5B4BE7] dark:text-[#B5ACFF] mt-0.5"
+              >
+                {journey.activeStep.label}
+              </motion.div>
+            </AnimatePresence>
           </div>
         </div>
 
-        <div className="relative h-1.5 w-full rounded-full bg-[#ECE9FF] overflow-hidden">
-          <span className="absolute inset-y-0 left-0 w-24 rounded-full bg-linear-to-r from-[#5B4BE7] via-[#FBC94A] to-[#5B4BE7] animate-beam-shimmer" />
+        {/* Thick Smooth Growing Purple Progress Bar (no step numbers) */}
+        <div className="space-y-2">
+          <div className="relative h-2.5 w-full rounded-full bg-[#ECE9FF] dark:bg-[#25284A] overflow-hidden">
+            <motion.div
+              data-testid="loading-journey-bar"
+              className="h-full rounded-full bg-linear-to-r from-[#5B4BE7] via-[#7463F5] to-[#988BFF]"
+              initial={{ width: '14%' }}
+              animate={{ width: `${journey.progressPercent}%` }}
+              transition={{ duration: 0.45, ease: EASE_PREMIUM }}
+            />
+          </div>
+          <AnimatePresence mode="wait">
+            <motion.p
+              key={`detail-${journey.activeStep.id}`}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="text-[11.5px] font-medium text-[#646683] dark:text-[#9CA0C4]"
+            >
+              {journey.activeStep.detail}
+            </motion.p>
+          </AnimatePresence>
         </div>
 
-        {mode === 'workspace' && (
-          <div className="space-y-2.5 pt-1" aria-hidden="true">
-            <div className="h-16 w-full rounded-2xl bg-[#F4F2FF] animate-pulse" />
-            <div className="h-11 w-full rounded-2xl bg-[#FAF9FF] animate-pulse" />
-            <div className="h-11 w-full rounded-2xl bg-[#FAF9FF] animate-pulse" />
-          </div>
-        )}
-      </div>
+        {/* Visual Milestone Trail */}
+        <div className="space-y-2 pt-1 border-t border-[#F0EEFA] dark:border-[#26294A]">
+          {journey.steps.map((step, idx) => {
+            const done = idx < journey.activeIndex;
+            const current = idx === journey.activeIndex;
+            return (
+              <div
+                key={step.id}
+                className={`flex items-center gap-2.5 text-xs transition-opacity duration-200 ${
+                  done || current ? 'opacity-100' : 'opacity-40'
+                }`}
+              >
+                <span
+                  className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                    done
+                      ? 'bg-[#1E7A4F] text-white'
+                      : current
+                        ? 'bg-[#ECE9FF] dark:bg-[#2B2F5A] text-[#5B4BE7] dark:text-[#B5ACFF]'
+                        : 'bg-[#F3F2FA] dark:bg-[#222542] text-[#A1A3BC]'
+                  }`}
+                >
+                  {done ? (
+                    <Check className="w-3 h-3" strokeWidth={3} />
+                  ) : current ? (
+                    <Sparkles className="w-3 h-3 animate-pulse" />
+                  ) : (
+                    <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                  )}
+                </span>
+                <span
+                  className={`truncate ${
+                    done
+                      ? 'font-bold text-[#1E7A4F] dark:text-[#7CE0B0]'
+                      : current
+                        ? 'font-extrabold text-[#1A1B2E] dark:text-white'
+                        : 'font-semibold text-[#7A7C99]'
+                  }`}
+                >
+                  {step.label.replace(/\.\.\.$/, '')}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Calm Reassurance if Connection is Slow */}
+        <AnimatePresence>
+          {journey.isSlowConnection && journey.slowConnectionMessage && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
+              className="rounded-2xl bg-[#FFF9EB] dark:bg-[#272013] border border-[#F5DFAA] dark:border-[#4D3D1E] px-3.5 py-2.5 space-y-2"
+            >
+              <p className="text-[11px] font-semibold text-[#8A5A14] dark:text-[#FBC94A] leading-snug">
+                {journey.slowConnectionMessage}
+              </p>
+              {onContinueLocally && (
+                <button
+                  type="button"
+                  onClick={onContinueLocally}
+                  className="text-[11px] font-extrabold text-[#5B4BE7] dark:text-[#B5ACFF] hover:underline cursor-pointer"
+                >
+                  Open offline preview on this device →
+                </button>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.div>
     </div>
   );
 };
