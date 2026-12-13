@@ -96,4 +96,34 @@ describe('websiteDemo domain', () => {
     assert.equal(resolveInstallGuideTab('desktop'), 'desktop');
     assert.equal(resolveInstallGuideTab(undefined), 'desktop');
   });
+
+  it('sanitizes visitor first names and builds personalized timeline copy cleanly', async () => {
+    const mod = await import('./websiteDemo');
+    assert.equal(mod.sanitizeVisitorName('  Maya   Lin!  '), 'Maya');
+    assert.equal(mod.sanitizeVisitorName('   '), '');
+    assert.equal(mod.buildPersonalizedTimelineTitle('Maya'), 'Maya’s Calm Day');
+    assert.equal(mod.buildPersonalizedTimelineTitle(''), 'Your Calm Day');
+
+    const scenario = getPainScenarioById('messy-day');
+    const chaosNote = mod.buildPersonalizedCharlieNote('Maya', scenario, 'chaos', 0);
+    assert.ok(chaosNote.startsWith('Maya, '));
+
+    const shiftedNote = mod.buildPersonalizedCharlieNote('Maya', scenario, 'flow', 30);
+    assert.ok(shiftedNote.includes('Maya'));
+    assert.ok(shiftedNote.includes('+30m'));
+
+    assert.ok(mod.CRAFT_HABIT_DEMOS.length >= 3);
+    assert.ok(mod.CRAFT_HABIT_DEMOS.every((h) => h.completedDays <= h.targetDays));
+  });
+
+  it('builds /app query params for hero drafts, persona slugs, and quick-action modes', async () => {
+    const mod = await import('./websiteDemo');
+    assert.equal(mod.buildAppLaunchQuery({ draft: '  Ship deck  ' }), '?draft=Ship%20deck');
+    assert.equal(mod.buildAppLaunchQuery({ draft: '   ', persona: 'student' }), '?persona=student');
+    assert.equal(mod.buildAppLaunchQuery({ modeQuery: '?action=voice' }), '?action=voice');
+    assert.equal(mod.buildAppLaunchQuery(), '');
+    assert.equal(mod.PERSONA_CARDS.length, 4);
+    assert.equal(mod.QUICK_ACTION_MODES.length, 4);
+    assert.equal(mod.FIRST_60_STEPS.length, 4);
+  });
 });

@@ -64,7 +64,7 @@ const NAV_ITEMS: Array<{
   { id: 'home', label: 'Today', shortcut: '1', Icon: Home },
   { id: 'calendar', label: 'Calendar', shortcut: '2', Icon: CalendarDays },
   { id: 'upcoming', label: 'Inbox', shortcut: '3', Icon: ListTodo },
-  { id: 'dashboard', label: 'Settings', shortcut: '4', Icon: LayoutDashboard },
+  { id: 'dashboard', label: 'Dashboard', shortcut: '4', Icon: LayoutDashboard },
 ];
 
 /**
@@ -614,7 +614,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               </div>
 
               {renderMobileTab('upcoming', 'Inbox', ListTodo)}
-              {renderMobileTab('dashboard', 'Settings', LayoutDashboard)}
+              {renderMobileTab('dashboard', 'Dashboard', LayoutDashboard)}
             </nav>
           </div>
         )}

@@ -32,7 +32,12 @@ import {
 } from '../domain/scheduler';
 import { generateRecoveryOptions } from '../domain/recovery';
 import { createSampleWorkspaceState } from '../domain/sampleData';
-import { buildDayBlueprintFromOnboarding, parseHHMMToMinutes } from '../domain/blueprint';
+import {
+  buildDayBlueprintFromOnboarding,
+  formatMinutesToHHMM,
+  parseHHMMToMinutes,
+} from '../domain/blueprint';
+import type { AuthPromptReason } from '../domain/guestAuthPrompt';
 import {
   LIFE_TIMETABLE_PRESETS,
   buildProtectedBusyEventsForDate,
@@ -247,6 +252,9 @@ export function usePrioritizeApp() {
   const [jarvisOpen, setJarvisOpen] = useState(false);
   const [charlieTab, setCharlieTab] = useState<'talk' | 'habits' | 'routines' | 'insights'>('talk');
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authPromptReason, setAuthPromptReason] = useState<AuthPromptReason>('default');
+  const pendingGuestActionRef = useRef<(() => void) | null>(null);
+  const exitSavePromptShownRef = useRef(false);
   const [completionCelebration, setCompletionCelebration] =
     useState<CompletionCelebrationEvent | null>(null);
   const [jarvisInitialPrompt, setJarvisInitialPrompt] = useState<string | null>(null);
@@ -323,11 +331,18 @@ export function usePrioritizeApp() {
     }
   }, []);
 
-  const openAppSurface = useCallback(() => {
+  const openAppSurface = useCallback((query?: unknown) => {
     setActiveSurface('app');
     if (typeof window !== 'undefined') {
-      if (!window.location.pathname.startsWith('/app')) {
-        window.history.pushState(null, '', '/app');
+      const cleanQuery =
+        typeof query === 'string' && query.trim().length > 0
+          ? query.startsWith('?')
+            ? query.trim()
+            : `?${query.trim()}`
+          : '';
+      const targetUrl = `/app${cleanQuery}`;
+      if (!window.location.pathname.startsWith('/app') || cleanQuery.length > 0) {
+        window.history.pushState(null, '', targetUrl);
       }
     }
   }, []);
@@ -1518,21 +1533,37 @@ export function usePrioritizeApp() {
         bufferMinutes: localSnapshot.user.bufferMinutes ?? 10,
         workStartMinutes: localSnapshot.user.workStartMinutes ?? 480,
         workEndMinutes: localSnapshot.user.workEndMinutes ?? 1260,
-        anchors: localSnapshot.events.slice(0, 10).map((ev) => ({
-          title: ev.title.trim().slice(0, 80),
-          category: ev.category,
-          startTime: formatDateHHMM(ev.startAt),
-          endTime: formatDateHHMM(ev.endAt),
-        })),
+        anchors: [
+          ...localSnapshot.events.map((ev) => ({
+            title: ev.title.trim().slice(0, 80),
+            category: ev.category,
+            startTime: formatDateHHMM(ev.startAt),
+            endTime: formatDateHHMM(ev.endAt),
+          })),
+          ...(localSnapshot.routines ?? [])
+            .filter((r) => r.isActive)
+            .map((r) => ({
+              title: r.title.trim().slice(0, 80),
+              category: (r.category === 'MEAL' ? 'LUNCH' : 'BREAK') as EventCategory,
+              startTime: formatMinutesToHHMM(r.startMinutes),
+              endTime: formatMinutesToHHMM(Math.min(1435, r.startMinutes + r.durationMinutes)),
+            })),
+        ].slice(0, 10),
         tasks: localSnapshot.tasks
           .filter((t) => t.status !== 'COMPLETED' && t.status !== 'ARCHIVED')
           .slice(0, 8)
-          .map((t) => ({
-            title: t.title.trim().slice(0, 140),
-            estimateMinutes: Math.min(480, Math.max(10, Math.round(t.estimateMinutes))),
-            priority: t.priority,
-            scheduledDateKey: t.dueLocalDate ?? todayKey,
-          })),
+          .map((t) => {
+            const pinnedBlock = localSnapshot.blocks.find(
+              (b) => b.taskId === t.id && b.isLocked && b.status !== 'CANCELLED'
+            );
+            return {
+              title: t.title.trim().slice(0, 140),
+              estimateMinutes: Math.min(480, Math.max(10, Math.round(t.estimateMinutes))),
+              priority: t.priority,
+              scheduledDateKey: t.dueLocalDate ?? todayKey,
+              ...(pinnedBlock ? { preferredStartTime: formatDateHHMM(pinnedBlock.startAt) } : {}),
+            };
+          }),
         dateKey: formatLocalDateKey(nowInstant),
         nowMs: nowInstant,
       };
@@ -3279,6 +3310,10 @@ export function usePrioritizeApp() {
           onClick: () => handleUndoRef.current(),
         },
       });
+      // Psychological Promise Land trigger: right after adding a new fixed event, invite guest to save it
+      setAuthPromptReason('add_event');
+      pendingGuestActionRef.current = null;
+      setAuthModalOpen(true);
       return;
     }
 
@@ -4192,13 +4227,36 @@ export function usePrioritizeApp() {
     toast.success(`Removed "${target.name}" list`);
   };
 
+  const openContextualAuth = useCallback(
+    (reason: AuthPromptReason = 'default', onContinueLocal?: () => void) => {
+      setAuthPromptReason(reason);
+      pendingGuestActionRef.current = onContinueLocal ?? null;
+      setAuthModalOpen(true);
+    },
+    []
+  );
+
+  const handleContinueAuthLocally = useCallback(() => {
+    setAuthModalOpen(false);
+    const deferred = pendingGuestActionRef.current;
+    pendingGuestActionRef.current = null;
+    deferred?.();
+  }, []);
+
   // --- OPTIONAL ADD-ONS & TOOLS HANDLERS ---
   const openCharlieHub = useCallback(
     (tab: 'talk' | 'habits' | 'routines' | 'insights' = 'talk') => {
+      if (!firebaseUser && tab === 'talk') {
+        openContextualAuth('charlie_blue', () => {
+          setCharlieTab(tab);
+          setJarvisOpen(true);
+        });
+        return;
+      }
       setCharlieTab(tab);
       setJarvisOpen(true);
     },
-    []
+    [firebaseUser, openContextualAuth]
   );
 
   const handleOpenProTool = (tool: ProToolId) => {
@@ -5013,8 +5071,37 @@ export function usePrioritizeApp() {
   );
 
   const openLiveVoiceModal = useCallback(() => {
+    if (!firebaseUser) {
+      openContextualAuth('charlie_blue');
+      return;
+    }
     setLiveVoiceOpen(true);
-  }, []);
+  }, [firebaseUser, openContextualAuth]);
+
+  // Respectful once-per-session exit-intent save prompt for guests exploring their Promise Land
+  useEffect(() => {
+    if (firebaseUser || !previewMode || !workspace?.user.hasCompletedOnboarding) return;
+    const armedAt = Date.now() + 8000;
+    const handleMouseLeave = (e: MouseEvent) => {
+      if (exitSavePromptShownRef.current) return;
+      if (Date.now() < armedAt) return;
+      if (e.clientY <= 4 && !authModalOpen && !captureOpen && !jarvisOpen && !liveVoiceOpen) {
+        exitSavePromptShownRef.current = true;
+        openContextualAuth('exit_save');
+      }
+    };
+    document.addEventListener('mouseleave', handleMouseLeave);
+    return () => document.removeEventListener('mouseleave', handleMouseLeave);
+  }, [
+    firebaseUser,
+    previewMode,
+    workspace?.user.hasCompletedOnboarding,
+    authModalOpen,
+    captureOpen,
+    jarvisOpen,
+    liveVoiceOpen,
+    openContextualAuth,
+  ]);
 
 
   const shouldShowOnboarding =
@@ -5159,7 +5246,7 @@ export function usePrioritizeApp() {
     checkoutUrl, setCheckoutUrl, stripeConfigured, hasBillingPortal, entitlements,
     jarvisOpen, setJarvisOpen, jarvisInitialPrompt, setJarvisInitialPrompt,
     charlieTab, setCharlieTab, openCharlieHub,
-    authModalOpen, setAuthModalOpen,
+    authModalOpen, setAuthModalOpen, authPromptReason, openContextualAuth, handleContinueAuthLocally,
     liveVoiceOpen, setLiveVoiceOpen,
     habitsSheetOpen, setHabitsSheetOpen,
     routineBuilderOpen, setRoutineBuilderOpen,

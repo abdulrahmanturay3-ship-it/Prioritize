@@ -64,6 +64,7 @@ export const OnboardingBlueprintSchema = z
           priority: PrioritySchema.default('MEDIUM'),
           scheduledDateKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
           preferredStartTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+          dueByTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
         })
       )
       .max(8)

@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Clock,
   Coffee,
+  Dumbbell,
   Footprints,
   Moon,
   Pencil,
@@ -17,6 +18,7 @@ import {
   Sunrise,
   Trash2,
   Utensils,
+  X,
 } from 'lucide-react';
 import { BrandMark } from '../BrandMark';
 import { CharlieBlue, type CharlieMood } from '../CharlieBlue';
@@ -50,17 +52,29 @@ import {
 import {
   ENERGY_RHYTHM_OPTIONS,
   ONBOARDING_STEPS,
+  POPULAR_RECHARGE_PRESETS,
   PSYCHOLOGY_STYLE_OPTIONS,
+  RECHARGE_DURATION_OPTIONS,
+  TASK_DURATION_OPTIONS,
+  addOnboardingAnchor,
   addOnboardingTask,
   applyPsychologyStyleToDraft,
+  computeDurationFromTimeRange,
+  computeEndHHMMFromStartAndDuration,
+  computePresetRechargeStartHHMM,
   detectMatchingEnergyRhythm,
   extractFirstName,
+  getAnchorDurationMinutes,
   getOnboardingProgressPercent,
   getOnboardingStepIndex,
+  removeOnboardingAnchor,
   removeOnboardingTask,
+  updateOnboardingAnchor,
   updateOnboardingTask,
   type OnboardingStepId,
   type PsychologyStyleId,
+  type RechargePresetOption,
+  type TaskTimingMode,
 } from '../../domain/onboardingSteps';
 import { formatDurationHuman } from '../../domain/scheduler';
 import { EASE_PREMIUM, SPRING_SNAPPY, triggerHaptic } from '../../lib/microInteractions';
@@ -94,7 +108,10 @@ function BoundaryIcon({ anchor }: { anchor: OnboardingAnchorDraft }) {
   if (lower.includes('tea') || lower.includes('coffee')) {
     return <Coffee className="w-3.5 h-3.5 shrink-0" />;
   }
-  if (lower.includes('walk')) {
+  if (lower.includes('gym') || lower.includes('workout') || lower.includes('swim') || lower.includes('run')) {
+    return <Dumbbell className="w-3.5 h-3.5 shrink-0" />;
+  }
+  if (lower.includes('walk') || lower.includes('park')) {
     return <Footprints className="w-3.5 h-3.5 shrink-0" />;
   }
   return <Utensils className="w-3.5 h-3.5 shrink-0" />;
@@ -180,12 +197,26 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     );
   });
 
-  // Step 4 & 5 user-owned task add / edit state
+  // Step 3 custom recharge composer state
+  const [showCustomRechargeForm, setShowCustomRechargeForm] = useState(false);
+  const [customRechargeTitle, setCustomRechargeTitle] = useState('');
+  const [customRechargeStart, setCustomRechargeStart] = useState('17:30');
+  const [customRechargeDuration, setCustomRechargeDuration] = useState<number>(45);
+
+  // Step 4 & 5 user-owned task add / edit state with full timing control
   const [customTitle, setCustomTitle] = useState('');
-  const [customDuration, setCustomDuration] = useState<number>(45);
+  const [customDuration, setCustomDuration] = useState<number>(60);
+  const [customTimingMode, setCustomTimingMode] = useState<TaskTimingMode>('smart');
+  const [customStartTime, setCustomStartTime] = useState('14:00');
+  const [customEndTime, setCustomEndTime] = useState('15:00');
+  const [customDueByTime, setCustomDueByTime] = useState('18:00');
+
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editTitleValue, setEditTitleValue] = useState('');
-  const [editDurationValue, setEditDurationValue] = useState<number>(45);
+  const [editDurationValue, setEditDurationValue] = useState<number>(60);
+  const [editTimingMode, setEditTimingMode] = useState<TaskTimingMode>('smart');
+  const [editStartTime, setEditStartTime] = useState('14:00');
+  const [editDueByTime, setEditDueByTime] = useState('18:00');
 
   // Trigger celebratory feedback once when entering the final step
   useEffect(() => {
@@ -195,9 +226,20 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     }
   }, [step]);
 
-  // Wire Escape key cleanly: close save modal -> cancel inline edit -> step back
+  // Wire Escape key cleanly (close save modal -> cancel inline edit -> step back)
+  // and Enter key on the purple cover splash to start onboarding immediately.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && step === 'welcome' && !showSaveModal) {
+        const activeTag = document.activeElement?.tagName.toLowerCase();
+        if (activeTag !== 'button' && activeTag !== 'a' && activeTag !== 'input') {
+          e.preventDefault();
+          triggerHaptic('tap');
+          playSfx('click');
+          setStep('identity');
+        }
+        return;
+      }
       if (e.key !== 'Escape') return;
       if (showSaveModal) {
         setShowSaveModal(false);
@@ -318,6 +360,67 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     }));
   };
 
+  const handleBoundaryDurationChange = (anchorId: string, nextDuration: number) => {
+    setEditedAnchorIds((prev) => {
+      const next = new Set(prev);
+      next.add(anchorId);
+      return next;
+    });
+    setDraft((prev) => ({
+      ...prev,
+      anchors: updateOnboardingAnchor(prev.anchors, anchorId, { durationMinutes: nextDuration }),
+    }));
+  };
+
+  const handleAddPopularRecharge = (preset: RechargePresetOption) => {
+    triggerHaptic('select');
+    playSfx('click');
+    const id = `custom-recharge-${preset.id}-${Date.now()}`;
+    const startTime = computePresetRechargeStartHHMM(preset, draft.wakeMinutes, draft.sleepMinutes);
+    setEditedAnchorIds((prev) => new Set(prev).add(id));
+    setDraft((prev) => ({
+      ...prev,
+      anchors: addOnboardingAnchor(prev.anchors, {
+        id,
+        title: preset.title,
+        startTime,
+        durationMinutes: preset.durationMinutes,
+        category: preset.category,
+      }),
+    }));
+  };
+
+  const handleAddCustomRecharge = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const cleaned = customRechargeTitle.trim();
+    if (!cleaned) return;
+    triggerHaptic('select');
+    playSfx('click');
+    const id = `custom-recharge-${Date.now()}`;
+    setEditedAnchorIds((prev) => new Set(prev).add(id));
+    setDraft((prev) => ({
+      ...prev,
+      anchors: addOnboardingAnchor(prev.anchors, {
+        id,
+        title: cleaned,
+        startTime: customRechargeStart,
+        durationMinutes: customRechargeDuration,
+        category: 'BREAK',
+      }),
+    }));
+    setCustomRechargeTitle('');
+    setShowCustomRechargeForm(false);
+  };
+
+  const handleRemoveCustomAnchor = (anchorId: string) => {
+    triggerHaptic('tap');
+    playSfx('click');
+    setDraft((prev) => ({
+      ...prev,
+      anchors: removeOnboardingAnchor(prev.anchors, anchorId),
+    }));
+  };
+
   const toggleStarterIdea = (starter: TailoredStarterOption) => {
     triggerHaptic('select');
     playSfx('click');
@@ -349,23 +452,56 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     if (!cleaned) return;
     triggerHaptic('tap');
     playSfx('click');
+    const effectiveDuration =
+      customTimingMode === 'exact'
+        ? computeDurationFromTimeRange(customStartTime, customEndTime)
+        : customDuration;
+    const timing =
+      customTimingMode === 'exact'
+        ? { preferredStartTime: customStartTime }
+        : customTimingMode === 'deadline'
+          ? { dueByTime: customDueByTime }
+          : undefined;
+
     setDraft((prev) => ({
       ...prev,
       tasks: addOnboardingTask(
         prev.tasks,
         cleaned,
-        customDuration,
-        `onb-custom-${Date.now()}`
+        effectiveDuration,
+        `onb-custom-${Date.now()}`,
+        timing
       ),
     }));
     setCustomTitle('');
+    if (customTimingMode === 'exact') {
+      setCustomDuration(45);
+      setCustomEndTime(computeEndHHMMFromStartAndDuration(customStartTime, 45));
+    }
   };
 
-  const startEditingTask = (taskId: string, currentTitle: string, currentDuration: number) => {
+  const startEditingTask = (
+    taskId: string,
+    currentTitle: string,
+    currentDuration: number,
+    currentPreferredStart?: string,
+    currentDueBy?: string
+  ) => {
     triggerHaptic('tap');
     setEditingTaskId(taskId);
     setEditTitleValue(currentTitle);
     setEditDurationValue(currentDuration);
+    if (currentPreferredStart) {
+      setEditTimingMode('exact');
+      setEditStartTime(currentPreferredStart);
+    } else if (currentDueBy) {
+      setEditTimingMode('deadline');
+      setEditDueByTime(currentDueBy);
+    } else {
+      setEditTimingMode('smart');
+      setEditStartTime('14:00');
+      setEditDueByTime('18:00');
+    }
   };
 
   const commitEditingTask = (e?: React.FormEvent) => {
@@ -378,6 +514,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
       tasks: updateOnboardingTask(prev.tasks, editingTaskId, {
         title: editTitleValue,
         estimateMinutes: editDurationValue,
+        preferredStartTime: editTimingMode === 'exact' ? editStartTime : null,
+        dueByTime: editTimingMode === 'deadline' ? editDueByTime : null,
       }),
     }));
     setEditingTaskId(null);
@@ -398,15 +536,14 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     displayName: draft.displayName.trim() || 'Friend',
   });
 
+  // Promise Land First: NEVER block entry with a forced login wall.
+  // Signed-in users automatically persist to cloud; new users enter their live plan immediately
+  // and see contextual sign-in prompts when saving, using Charlie Blue, or adding fixed events.
   const handleFinishAction = () => {
     if (signingIn) return;
     triggerHaptic('success');
     playSfx('complete');
-    if (isSignedIn) {
-      onStartLocally(buildFinalDraft());
-      return;
-    }
-    setShowSaveModal(true);
+    onStartLocally(buildFinalDraft());
   };
 
   const handleContinueLocally = () => {
@@ -460,7 +597,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     step === 'welcome'
       ? "Hi, I'm Charlie Blue. Let's turn mental noise into one calm visual day."
       : step === 'identity'
-        ? "First, what is your name? Knowing how your mind works helps me plan around you automatically."
+        ? "Welcome to our Founding 50! I'm Charlie Blue — what's your name, and how does your mind flow best?"
         : step === 'mirror'
           ? firstName
             ? `Nice to meet you, ${firstName}! What's making your days feel heaviest right now?`
@@ -491,6 +628,121 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             : step === 'focus'
               ? 'excited'
               : 'celebrating';
+
+  if (step === 'welcome') {
+    return (
+      <div
+        data-testid="onboarding-screen"
+        className="relative h-[100dvh] w-full bg-[linear-gradient(155deg,#4837DC_0%,#5B4BE7_48%,#6F5BF5_100%)] text-white flex flex-col overflow-hidden selection:bg-white/20"
+      >
+        {/* Subtle Luminous Ambient Glow & Calm Orbital Arcs (Pure GPU-safe decorative backdrop) */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute top-[22%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-[540px] h-[540px] rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.2)_0%,rgba(251,201,74,0.12)_38%,transparent_72%)]" />
+          <svg
+            viewBox="0 0 800 800"
+            fill="none"
+            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[780px] h-[780px] opacity-25"
+          >
+            <circle cx="400" cy="340" r="210" stroke="#FFFFFF" strokeWidth="1.2" strokeDasharray="4 8" />
+            <circle cx="400" cy="340" r="300" stroke="#FBC94A" strokeWidth="1" strokeOpacity="0.55" />
+          </svg>
+        </div>
+
+        {/* Minimal Safe-Area Top Controls (Only when theme toggle or replay close is available — zero progress bar) */}
+        <header className="relative z-10 w-full max-w-2xl mx-auto px-5 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-2 flex items-center justify-end gap-2 shrink-0 min-h-[56px]">
+          {onToggleTheme && (
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={
+                resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to Obsidian dark theme'
+              }
+              className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBC94A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#5B4BE7]"
+            >
+              {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          )}
+          {onCancelReplay && (
+            <button
+              type="button"
+              onClick={onCancelReplay}
+              className="min-h-[44px] sm:min-h-[38px] px-3.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-xs font-bold text-white transition cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBC94A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#5B4BE7]"
+            >
+              Close
+            </button>
+          )}
+        </header>
+
+        {/* Centered Iconic Logo + Keywords + Bottom CTA */}
+        <main className="relative z-10 flex-1 min-h-0 w-full max-w-md mx-auto px-6 flex flex-col justify-between">
+          <motion.section
+            key="step-welcome"
+            data-testid="onboarding-step-welcome"
+            aria-labelledby="onboarding-home-title"
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            transition={{ duration: 0.28, ease: EASE_PREMIUM }}
+            className="flex-1 min-h-0 flex flex-col justify-between"
+          >
+            {/* Center Brand Focal Point */}
+            <div className="flex-1 flex flex-col items-center justify-center text-center gap-6 py-4">
+              <div className="w-24 h-24 sm:w-[104px] sm:h-[104px] rounded-[30px] bg-white/14 border border-white/25 shadow-[0_24px_56px_rgba(21,22,40,0.28)] flex items-center justify-center">
+                <BrandMark size={64} animated />
+              </div>
+
+              <div className="space-y-3">
+                <h1
+                  id="onboarding-home-title"
+                  data-testid="onboarding-home-title"
+                  className="font-['Plus_Jakarta_Sans'] text-4xl sm:text-[46px] font-extrabold tracking-[-0.03em] text-white leading-none"
+                >
+                  Prioritize
+                </h1>
+                <p className="text-base sm:text-lg font-semibold text-white/95 max-w-[26ch] mx-auto leading-snug [text-wrap:balance]">
+                  Turn overloaded days into calm action.
+                </p>
+                <p className="text-xs sm:text-[13px] font-semibold tracking-wide text-[#E5E1FF]">
+                  Calm timeline · Protected meals · Charlie Blue
+                </p>
+              </div>
+            </div>
+
+            {/* Pinned Bottom Action Zone */}
+            <div className="shrink-0 pt-3 pb-[max(2rem,env(safe-area-inset-bottom))] sm:pb-10 space-y-3">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.98 }}
+                onClick={handleStepForward}
+                data-testid="onboarding-get-started-btn"
+                className="w-full min-h-[56px] px-6 rounded-2xl bg-[#FBC94A] hover:bg-[#F5BE32] text-[#151628] text-base font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_14px_34px_rgba(21,22,40,0.24)] border-b-[3px] border-[#D9A31E] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#5B4BE7]"
+              >
+                <span>Start Now</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </motion.button>
+
+              {!isSignedIn && (
+                <button
+                  type="button"
+                  data-testid="onboarding-existing-signin-btn"
+                  onClick={() => {
+                    if (onOpenExistingSignIn) {
+                      onOpenExistingSignIn();
+                    } else {
+                      void onSignInExisting();
+                    }
+                  }}
+                  className="w-full min-h-[44px] rounded-xl text-xs sm:text-[13px] font-bold text-white/95 hover:text-white hover:bg-white/12 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBC94A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#5B4BE7]"
+                >
+                  Already have an account? Sign in
+                </button>
+              )}
+            </div>
+          </motion.section>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -567,86 +819,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
       <main className="flex-1 min-h-0 w-full max-w-[1160px] mx-auto px-5 sm:px-6 flex flex-col lg:grid lg:grid-cols-12 lg:gap-10 lg:items-center overflow-hidden">
         <div className="flex-1 min-h-0 flex flex-col lg:col-span-7 w-full max-w-[520px] mx-auto lg:mx-0 lg:h-[640px] lg:rounded-[30px] lg:bg-white lg:dark:bg-[#161830] lg:border lg:border-[#E6E2F8] lg:dark:border-[#292C50] lg:px-8 lg:pt-7 lg:pb-6 lg:shadow-[0_18px_48px_rgba(79,64,232,0.08)]">
           <AnimatePresence mode="wait" initial={false}>
-            {step === 'welcome' ? (
-              /* HOME START SCREEN: APP LOGO + TITLE + CALM ENTRY */
-              <motion.section
-                key="step-welcome"
-                data-testid="onboarding-step-welcome"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, x: -18 }}
-                transition={{ duration: 0.22, ease: EASE_PREMIUM }}
-                className="flex-1 min-h-0 flex flex-col"
-              >
-                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col items-center justify-center text-center gap-5">
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="w-20 h-20 rounded-[26px] bg-linear-to-br from-[#4734CE] via-[#5B4BE7] to-[#7D5FF6] shadow-[0_16px_36px_rgba(91,75,231,0.32)] flex items-center justify-center ring-4 ring-[#ECE9FF] dark:ring-[#262354]">
-                      <BrandMark size={46} />
-                    </div>
-                    <div className="space-y-1">
-                      <h1
-                        data-testid="onboarding-home-title"
-                        className="font-['Plus_Jakarta_Sans'] text-3xl sm:text-4xl font-extrabold tracking-tight text-[#1A1B2E] dark:text-white"
-                      >
-                        Prioritize
-                      </h1>
-                      <p className="text-xs font-extrabold tracking-wide uppercase text-[#5B4BE7] dark:text-[#FBC94A]">
-                        Prioritize Beta · Founding Cohort (50 Spots)
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="max-w-sm space-y-2.5">
-                    <p className="text-base sm:text-lg font-extrabold text-[#1F1E3A] dark:text-[#EEF0FF] leading-snug text-balance">
-                      Stop carrying your entire day in your head.
-                    </p>
-                    <p className="text-xs sm:text-sm font-medium text-[#5E607A] dark:text-[#A4A8C7] leading-relaxed">
-                      Answer a few quick questions with Charlie Blue so we can shape a calm visual
-                      timeline around how your mind works.
-                    </p>
-                  </div>
-
-                  <div className="rounded-2xl bg-[#F6F4FF] dark:bg-[#1B1E3B] border border-[#E4DFFA] dark:border-[#2F3462] px-4 py-3 flex items-center gap-3 max-w-sm text-left">
-                    <CharlieBlue size={44} mood="greeting" className="shrink-0" />
-                    <p className="text-xs font-bold text-[#2F2D4E] dark:text-[#E2E5FF] leading-snug">
-                      Free Founding Access — takes 60 seconds, zero clutter.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Pinned Bottom CTA + Returning User Sign-In */}
-                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0 space-y-2.5">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.98 }}
-                    onClick={handleStepForward}
-                    data-testid="onboarding-get-started-btn"
-                    className="w-full min-h-[54px] px-6 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_rgba(91,75,231,0.28)] transition cursor-pointer"
-                  >
-                    <span>Get Started</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </motion.button>
-
-                  {!isSignedIn && (
-                    <button
-                      type="button"
-                      data-testid="onboarding-existing-signin-btn"
-                      onClick={() => {
-                        if (onOpenExistingSignIn) {
-                          onOpenExistingSignIn();
-                        } else {
-                          void onSignInExisting();
-                        }
-                      }}
-                      className="w-full min-h-[42px] rounded-xl text-xs font-extrabold text-[#5B4BE7] dark:text-[#B5ACFF] hover:bg-[#F4F2FF] dark:hover:bg-[#1E2142] transition cursor-pointer"
-                    >
-                      Already have an account? Sign in
-                    </button>
-                  )}
-                </div>
-              </motion.section>
-            ) : step === 'identity' ? (
-              /* STEP 1: PERSONALIZED NAME + PSYCHOLOGICAL MIND-STYLE QUESTION */
+            {step === 'identity' ? (
+              /* STEP 1: FOUNDING 50 WELCOME + PERSONALIZED NAME + PSYCHOLOGICAL MIND-STYLE QUESTION */
               <motion.section
                 key="step-identity"
                 data-testid="onboarding-step-identity"
@@ -656,7 +830,23 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 transition={{ duration: 0.2, ease: EASE_PREMIUM }}
                 className="flex-1 min-h-0 flex flex-col"
               >
-                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-5">
+                <div className="flex-1 min-h-0 overflow-y-auto py-3 sm:py-4 flex flex-col justify-center gap-4">
+                  {/* Founding Cohort (First 50) Welcome Banner */}
+                  <div
+                    data-testid="onboarding-founding-banner"
+                    className="rounded-2xl bg-[#FFF6DA] dark:bg-[#2A2312] border border-[#F3D88B] dark:border-[#5C4716] px-4 py-2.5 flex items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-extrabold tracking-[0.07em] uppercase text-[#7A4A0B] dark:text-[#FBC94A]">
+                        Prioritize Beta · Founding Cohort (First 50)
+                      </div>
+                      <p className="text-xs font-semibold text-[#5C3A08] dark:text-[#F5DFA0] mt-0.5 leading-snug">
+                        Free lifetime Pro unlocked for our first 50 early testers.
+                      </p>
+                    </div>
+                    <Sparkles className="w-4 h-4 text-[#B86E14] dark:text-[#FBC94A] shrink-0" aria-hidden="true" />
+                  </div>
+
                   <CharlieGuideHeader
                     mood="greeting"
                     message={stepGuideNote}
@@ -1031,7 +1221,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 transition={{ duration: 0.2, ease: EASE_PREMIUM }}
                 className="flex-1 min-h-0 flex flex-col"
               >
-                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-5">
+                <div className="flex-1 min-h-0 overflow-y-auto py-3 flex flex-col gap-5">
                   <CharlieGuideHeader
                     mood="thinking"
                     message={stepGuideNote}
@@ -1040,70 +1230,197 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
 
                   <div
                     data-testid="onboarding-human-boundaries-list"
-                    className="space-y-2.5"
+                    className="space-y-3"
                   >
                     <div className="flex items-baseline justify-between text-xs font-bold text-[#6E708D] dark:text-[#9CA0C4] px-0.5">
-                      <span>Tap to toggle or adjust time</span>
+                      <span>Toggle, tune time, or set length</span>
                       <span className="tabular-nums text-[#5B4BE7] dark:text-[#FBC94A]">
                         {activeBoundaryCount} protected
                       </span>
                     </div>
 
                     <div className="rounded-2xl border border-[#EAE7F8] dark:border-[#2A2E52] bg-[#FAF9FE] dark:bg-[#14162B] divide-y divide-[#ECEAF7] dark:divide-[#242849] overflow-hidden">
-                      {fuelAnchors.map((anchor) => (
-                        <div
-                          key={anchor.id}
-                          className="min-h-[52px] px-3 py-2 flex items-center justify-between gap-2"
-                        >
-                          <button
-                            type="button"
-                            aria-pressed={anchor.enabled}
-                            data-testid={`onboarding-boundary-${anchor.id}`}
-                            onClick={() => toggleFuelAnchor(anchor.id)}
-                            className="flex-1 min-w-0 min-h-[38px] flex items-center gap-2 text-left cursor-pointer"
+                      {fuelAnchors.map((anchor) => {
+                        const anchorDur = getAnchorDurationMinutes(anchor);
+                        const isCustom = anchor.id.startsWith('custom-recharge-');
+                        return (
+                          <div
+                            key={anchor.id}
+                            className="min-h-[52px] px-3 py-2 flex items-center justify-between gap-2"
                           >
-                            <span
-                              className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border transition ${
-                                anchor.enabled
-                                  ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white'
-                                  : 'bg-white dark:bg-[#1A1D36] border-[#D5D1EC] dark:border-[#363B66] text-transparent'
-                              }`}
-                            >
-                              <Check className="w-3 h-3" strokeWidth={3} />
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-1.5 text-[13px] font-bold truncate transition ${
-                                anchor.enabled
-                                  ? 'text-[#1A1B2E] dark:text-[#F4F5FF]'
-                                  : 'text-[#7A7C99] dark:text-[#8488AD]'
-                              }`}
-                            >
-                              <BoundaryIcon anchor={anchor} />
-                              <span className="truncate">{anchor.title}</span>
-                            </span>
-                          </button>
-
-                          {anchor.enabled ? (
-                            <input
-                              type="time"
-                              aria-label={`${anchor.title} time`}
-                              data-testid={`onboarding-boundary-time-${anchor.id}`}
-                              value={anchor.startTime}
-                              onChange={(e) => handleBoundaryTimeChange(anchor.id, e.target.value)}
-                              className="min-h-[34px] rounded-xl bg-white dark:bg-[#1D203C] border border-[#E2DFF5] dark:border-[#313660] px-2 text-[11.5px] font-extrabold text-[#4332C8] dark:text-[#DAD5FF] tabular-nums outline-none focus:border-[#5B4BE7] shrink-0"
-                            />
-                          ) : (
                             <button
                               type="button"
+                              aria-pressed={anchor.enabled}
+                              data-testid={`onboarding-boundary-${anchor.id}`}
                               onClick={() => toggleFuelAnchor(anchor.id)}
-                              className="min-h-[34px] px-3 rounded-xl text-xs font-bold text-[#5B4BE7] dark:text-[#B5ACFF] hover:bg-[#ECEAFE] dark:hover:bg-[#23274A] transition cursor-pointer shrink-0"
+                              className="flex-1 min-w-0 min-h-[38px] flex items-center gap-2 text-left cursor-pointer"
                             >
-                              Add
+                              <span
+                                className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border transition ${
+                                  anchor.enabled
+                                    ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white'
+                                    : 'bg-white dark:bg-[#1A1D36] border-[#D5D1EC] dark:border-[#363B66] text-transparent'
+                                }`}
+                              >
+                                <Check className="w-3 h-3" strokeWidth={3} />
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1.5 text-[13px] font-bold truncate transition ${
+                                  anchor.enabled
+                                    ? 'text-[#1A1B2E] dark:text-[#F4F5FF]'
+                                    : 'text-[#7A7C99] dark:text-[#8488AD]'
+                                }`}
+                              >
+                                <BoundaryIcon anchor={anchor} />
+                                <span className="truncate">{anchor.title}</span>
+                              </span>
                             </button>
-                          )}
-                        </div>
-                      ))}
+
+                            {anchor.enabled ? (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <input
+                                  type="time"
+                                  aria-label={`${anchor.title} time`}
+                                  data-testid={`onboarding-boundary-time-${anchor.id}`}
+                                  value={anchor.startTime}
+                                  onChange={(e) => handleBoundaryTimeChange(anchor.id, e.target.value)}
+                                  className="min-h-[34px] rounded-xl bg-white dark:bg-[#1D203C] border border-[#E2DFF5] dark:border-[#313660] px-2 text-[11.5px] font-extrabold text-[#4332C8] dark:text-[#DAD5FF] tabular-nums outline-none focus:border-[#5B4BE7]"
+                                />
+                                <select
+                                  aria-label={`${anchor.title} duration`}
+                                  data-testid={`onboarding-boundary-duration-${anchor.id}`}
+                                  value={
+                                    RECHARGE_DURATION_OPTIONS.some((o) => o.value === anchorDur)
+                                      ? anchorDur
+                                      : 30
+                                  }
+                                  onChange={(e) =>
+                                    handleBoundaryDurationChange(anchor.id, Number(e.target.value))
+                                  }
+                                  className="min-h-[34px] rounded-xl bg-white dark:bg-[#1D203C] border border-[#E2DFF5] dark:border-[#313660] px-1.5 text-[11px] font-extrabold text-[#52546E] dark:text-[#C5C8E4] tabular-nums outline-none focus:border-[#5B4BE7] cursor-pointer"
+                                >
+                                  {RECHARGE_DURATION_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                {isCustom && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${anchor.title}`}
+                                    onClick={() => handleRemoveCustomAnchor(anchor.id)}
+                                    className="w-7 h-7 rounded-lg text-[#7A7C99] hover:text-[#DC2626] hover:bg-[#FEE2E2] dark:hover:bg-[#3A1922] flex items-center justify-center transition cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => toggleFuelAnchor(anchor.id)}
+                                className="min-h-[34px] px-3 rounded-xl text-xs font-bold text-[#5B4BE7] dark:text-[#B5ACFF] hover:bg-[#ECEAFE] dark:hover:bg-[#23274A] transition cursor-pointer shrink-0"
+                              >
+                                Add
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
+
+                    {/* Quick-Add Popular Real-Life Recharges + Custom Composer */}
+                    {draft.anchors.length < 10 && (
+                      <div className="space-y-2 pt-0.5">
+                        <div className="flex items-center justify-between px-0.5">
+                          <span className="text-[11.5px] font-bold text-[#6E708D] dark:text-[#9CA0C4]">
+                            Add your real recharge habits
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="onboarding-toggle-custom-recharge"
+                            onClick={() => {
+                              triggerHaptic('tap');
+                              setShowCustomRechargeForm((v) => !v);
+                            }}
+                            className="inline-flex items-center gap-1 text-[11.5px] font-extrabold text-[#5B4BE7] dark:text-[#B5ACFF] hover:underline cursor-pointer whitespace-nowrap"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{showCustomRechargeForm ? 'Hide custom' : 'Add your own'}</span>
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {POPULAR_RECHARGE_PRESETS.filter(
+                            (preset) =>
+                              !fuelAnchors.some(
+                                (a) => a.title.toLowerCase() === preset.title.toLowerCase()
+                              )
+                          ).map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              data-testid={`onboarding-quick-recharge-${preset.id}`}
+                              onClick={() => handleAddPopularRecharge(preset)}
+                              className="min-h-[34px] px-3 rounded-xl bg-[#F5F3FF] dark:bg-[#1B1E3B] hover:bg-[#EAE5FF] dark:hover:bg-[#272B54] border border-[#E2DCFA] dark:border-[#323663] text-[11.5px] font-bold text-[#3C2DB8] dark:text-[#D7D2FF] inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>{preset.label}</span>
+                            </button>
+                          ))}
+                        </div>
+
+                        {showCustomRechargeForm && (
+                          <form
+                            onSubmit={handleAddCustomRecharge}
+                            data-testid="onboarding-custom-recharge-form"
+                            className="rounded-2xl bg-[#F5F3FF] dark:bg-[#1B1E3B] border border-[#DDD7FA] dark:border-[#333868] p-2.5 space-y-2"
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              data-testid="onboarding-custom-recharge-title"
+                              aria-label="Custom recharge name"
+                              value={customRechargeTitle}
+                              onChange={(e) => setCustomRechargeTitle(e.target.value)}
+                              placeholder="e.g. Getting ready for gym, Dessert, Run…"
+                              className="w-full min-h-[38px] rounded-xl bg-white dark:bg-[#13152A] border border-[#DFDAFA] dark:border-[#313660] focus:border-[#5B4BE7] px-3 text-xs font-bold outline-none"
+                            />
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="time"
+                                aria-label="Custom recharge start time"
+                                data-testid="onboarding-custom-recharge-time"
+                                value={customRechargeStart}
+                                onChange={(e) => setCustomRechargeStart(e.target.value)}
+                                className="flex-1 min-h-[36px] rounded-xl bg-white dark:bg-[#13152A] border border-[#DFDAFA] dark:border-[#313660] px-2.5 text-xs font-extrabold tabular-nums outline-none focus:border-[#5B4BE7]"
+                              />
+                              <select
+                                aria-label="Custom recharge duration"
+                                data-testid="onboarding-custom-recharge-duration"
+                                value={customRechargeDuration}
+                                onChange={(e) => setCustomRechargeDuration(Number(e.target.value))}
+                                className="min-h-[36px] rounded-xl bg-white dark:bg-[#13152A] border border-[#DFDAFA] dark:border-[#313660] px-2.5 text-xs font-extrabold tabular-nums outline-none cursor-pointer"
+                              >
+                                {RECHARGE_DURATION_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="submit"
+                                data-testid="onboarding-custom-recharge-submit"
+                                className="min-h-[36px] px-3.5 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-xs font-extrabold cursor-pointer transition whitespace-nowrap"
+                              >
+                                Add
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1132,14 +1449,14 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 transition={{ duration: 0.2, ease: EASE_PREMIUM }}
                 className="flex-1 min-h-0 flex flex-col"
               >
-                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-5">
+                <div className="flex-1 min-h-0 overflow-y-auto py-3 flex flex-col gap-5">
                   <CharlieGuideHeader
                     mood="excited"
                     message={stepGuideNote}
                     testId="onboarding-charlie-bubble"
                   />
 
-                  {/* Prominent Direct Task Input */}
+                  {/* Prominent Direct Task Input + Full Timing Control (Smart Fit / Pick Time / Finish By) */}
                   <form onSubmit={handleAddCustomTask} className="space-y-2.5">
                     <div className="flex gap-2">
                       <input
@@ -1148,20 +1465,35 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                         type="text"
                         value={customTitle}
                         onChange={(e) => setCustomTitle(e.target.value)}
-                        placeholder="Write your task…"
+                        placeholder="Write your task or event…"
                         className="flex-1 min-w-0 min-h-[48px] rounded-2xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E4E0F7] dark:border-[#2E3258] focus:border-[#5B4BE7] px-4 text-sm font-semibold outline-none transition"
                       />
-                      <select
-                        aria-label="Task duration"
-                        value={customDuration}
-                        onChange={(e) => setCustomDuration(Number(e.target.value))}
-                        className="min-h-[48px] rounded-2xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E4E0F7] dark:border-[#2E3258] px-2.5 text-xs font-extrabold outline-none cursor-pointer shrink-0"
-                      >
-                        <option value={30}>30m</option>
-                        <option value={45}>45m</option>
-                        <option value={60}>1h</option>
-                        <option value={90}>1.5h</option>
-                      </select>
+                      {customTimingMode !== 'exact' && (
+                        <select
+                          aria-label="Task duration"
+                          data-testid="onboarding-custom-duration-select"
+                          value={customDuration}
+                          onChange={(e) => {
+                            const nextDur = Number(e.target.value);
+                            setCustomDuration(nextDur);
+                            setCustomEndTime(
+                              computeEndHHMMFromStartAndDuration(customStartTime, nextDur)
+                            );
+                          }}
+                          className="min-h-[48px] rounded-2xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E4E0F7] dark:border-[#2E3258] px-2.5 text-xs font-extrabold tabular-nums outline-none cursor-pointer shrink-0"
+                        >
+                          {!TASK_DURATION_OPTIONS.some((opt) => opt.value === customDuration) && (
+                            <option value={customDuration}>
+                              {formatDurationHuman(customDuration)}
+                            </option>
+                          )}
+                          {TASK_DURATION_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="submit"
                         data-testid="onboarding-add-custom-btn"
@@ -1170,9 +1502,131 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                         Add
                       </button>
                     </div>
+
+                    {/* 3-Mode Timing Control: Smart Fit | Pick Time | Finish By */}
+                    <div className="space-y-2">
+                      <div
+                        role="group"
+                        aria-label="When to schedule this item"
+                        className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F3F1FC] dark:bg-[#181B33] border border-[#E6E2F8] dark:border-[#2A2E52]"
+                      >
+                        {(
+                          [
+                            { id: 'smart', label: 'Smart fit' },
+                            { id: 'exact', label: 'Pick time' },
+                            { id: 'deadline', label: 'Finish by' },
+                          ] as const
+                        ).map((mode) => {
+                          const active = customTimingMode === mode.id;
+                          return (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              aria-pressed={active}
+                              data-testid={`onboarding-timing-mode-${mode.id}`}
+                              onClick={() => {
+                                triggerHaptic('select');
+                                setCustomTimingMode(mode.id);
+                              }}
+                              className={`min-h-[34px] rounded-lg text-[11.5px] font-extrabold transition cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? 'bg-white dark:bg-[#272B54] text-[#4332C8] dark:text-white shadow-2xs'
+                                  : 'text-[#646683] dark:text-[#9CA0C4] hover:text-[#1A1B2E] dark:hover:text-white'
+                              }`}
+                            >
+                              {mode.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {customTimingMode === 'exact' && (
+                        <div
+                          data-testid="onboarding-exact-time-range"
+                          className="grid grid-cols-2 gap-2 rounded-xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E4E0F7] dark:border-[#2E3258] p-2.5"
+                        >
+                          <div>
+                            <label
+                              htmlFor="onb-task-start"
+                              className="block text-[10.5px] font-extrabold text-[#52546E] dark:text-[#A4A8C7] mb-1"
+                            >
+                              Start time
+                            </label>
+                            <input
+                              id="onb-task-start"
+                              data-testid="onboarding-task-start-input"
+                              type="time"
+                              value={customStartTime}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (!val) return;
+                                setCustomStartTime(val);
+                                const nextEnd = computeEndHHMMFromStartAndDuration(
+                                  val,
+                                  customDuration
+                                );
+                                setCustomEndTime(nextEnd);
+                              }}
+                              className="w-full min-h-[36px] rounded-xl bg-white dark:bg-[#13152A] border border-[#DFDAFA] dark:border-[#313660] px-2.5 text-xs font-extrabold tabular-nums outline-none focus:border-[#5B4BE7]"
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor="onb-task-end"
+                              className="block text-[10.5px] font-extrabold text-[#52546E] dark:text-[#A4A8C7] mb-1"
+                            >
+                              End time (
+                              {formatDurationHuman(
+                                computeDurationFromTimeRange(customStartTime, customEndTime)
+                              )}
+                              )
+                            </label>
+                            <input
+                              id="onb-task-end"
+                              data-testid="onboarding-task-end-input"
+                              type="time"
+                              value={customEndTime}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (!val) return;
+                                setCustomEndTime(val);
+                                setCustomDuration(
+                                  computeDurationFromTimeRange(customStartTime, val)
+                                );
+                              }}
+                              className="w-full min-h-[36px] rounded-xl bg-white dark:bg-[#13152A] border border-[#DFDAFA] dark:border-[#313660] px-2.5 text-xs font-extrabold tabular-nums outline-none focus:border-[#5B4BE7]"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {customTimingMode === 'deadline' && (
+                        <div
+                          data-testid="onboarding-deadline-picker"
+                          className="flex items-center justify-between gap-3 rounded-xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E4E0F7] dark:border-[#2E3258] px-3 py-2"
+                        >
+                          <label
+                            htmlFor="onb-task-dueby"
+                            className="text-xs font-extrabold text-[#4332C8] dark:text-[#DAD5FF]"
+                          >
+                            Complete by
+                          </label>
+                          <input
+                            id="onb-task-dueby"
+                            data-testid="onboarding-task-dueby-input"
+                            type="time"
+                            value={customDueByTime}
+                            onChange={(e) => {
+                              if (e.target.value) setCustomDueByTime(e.target.value);
+                            }}
+                            className="min-h-[36px] rounded-xl bg-white dark:bg-[#13152A] border border-[#DFDAFA] dark:border-[#313660] px-2.5 text-xs font-extrabold tabular-nums outline-none focus:border-[#5B4BE7]"
+                          />
+                        </div>
+                      )}
+                    </div>
                   </form>
 
-                  {/* User's Own Added Tasks (Editable & Truly Deletable) */}
+                  {/* User's Own Added Tasks (Editable title, duration up to 4h, & timing + Truly Deletable) */}
                   {draft.tasks.length > 0 && (
                     <div data-testid="onboarding-added-tasks" className="space-y-2">
                       {draft.tasks.map((task) =>
@@ -1180,35 +1634,80 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                           <form
                             key={task.id}
                             onSubmit={commitEditingTask}
-                            className="rounded-2xl bg-[#F4F2FF] dark:bg-[#1F2244] border border-[#5B4BE7] p-2.5 flex items-center gap-2"
+                            className="rounded-2xl bg-[#F4F2FF] dark:bg-[#1F2244] border border-[#5B4BE7] p-2.5 space-y-2"
                           >
-                            <input
-                              type="text"
-                              autoFocus
-                              aria-label="Edit task title"
-                              data-testid={`onboarding-edit-input-${task.id}`}
-                              value={editTitleValue}
-                              onChange={(e) => setEditTitleValue(e.target.value)}
-                              className="flex-1 min-w-0 min-h-[36px] rounded-xl bg-white dark:bg-[#121428] border border-[#DDD8F6] dark:border-[#343866] px-2.5 text-xs font-bold outline-none"
-                            />
-                            <select
-                              aria-label="Edit task duration"
-                              value={editDurationValue}
-                              onChange={(e) => setEditDurationValue(Number(e.target.value))}
-                              className="min-h-[36px] rounded-xl bg-white dark:bg-[#121428] border border-[#DDD8F6] dark:border-[#343866] px-2 text-xs font-bold outline-none"
-                            >
-                              <option value={30}>30m</option>
-                              <option value={45}>45m</option>
-                              <option value={60}>1h</option>
-                              <option value={90}>1.5h</option>
-                            </select>
-                            <button
-                              type="submit"
-                              data-testid={`onboarding-save-edit-${task.id}`}
-                              className="min-h-[36px] px-3 rounded-xl bg-[#5B4BE7] text-white text-xs font-extrabold cursor-pointer shrink-0"
-                            >
-                              Save
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                autoFocus
+                                aria-label="Edit task title"
+                                data-testid={`onboarding-edit-input-${task.id}`}
+                                value={editTitleValue}
+                                onChange={(e) => setEditTitleValue(e.target.value)}
+                                className="flex-1 min-w-0 min-h-[36px] rounded-xl bg-white dark:bg-[#121428] border border-[#DDD8F6] dark:border-[#343866] px-2.5 text-xs font-bold outline-none"
+                              />
+                              <select
+                                aria-label="Edit task duration"
+                                value={
+                                  TASK_DURATION_OPTIONS.some((o) => o.value === editDurationValue)
+                                    ? editDurationValue
+                                    : 60
+                                }
+                                onChange={(e) => setEditDurationValue(Number(e.target.value))}
+                                className="min-h-[36px] rounded-xl bg-white dark:bg-[#121428] border border-[#DDD8F6] dark:border-[#343866] px-2 text-xs font-bold tabular-nums outline-none"
+                              >
+                                {TASK_DURATION_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <select
+                                  aria-label="Edit task timing mode"
+                                  value={editTimingMode}
+                                  onChange={(e) =>
+                                    setEditTimingMode(e.target.value as TaskTimingMode)
+                                  }
+                                  className="min-h-[34px] rounded-lg bg-white dark:bg-[#121428] border border-[#DDD8F6] dark:border-[#343866] px-2 text-[11px] font-bold outline-none"
+                                >
+                                  <option value="smart">Smart fit</option>
+                                  <option value="exact">Pick time</option>
+                                  <option value="deadline">Finish by</option>
+                                </select>
+                                {editTimingMode === 'exact' && (
+                                  <input
+                                    type="time"
+                                    aria-label="Edit task start time"
+                                    value={editStartTime}
+                                    onChange={(e) => {
+                                      if (e.target.value) setEditStartTime(e.target.value);
+                                    }}
+                                    className="min-h-[34px] rounded-lg bg-white dark:bg-[#121428] border border-[#DDD8F6] dark:border-[#343866] px-2 text-[11px] font-extrabold tabular-nums outline-none"
+                                  />
+                                )}
+                                {editTimingMode === 'deadline' && (
+                                  <input
+                                    type="time"
+                                    aria-label="Edit task completion deadline"
+                                    value={editDueByTime}
+                                    onChange={(e) => {
+                                      if (e.target.value) setEditDueByTime(e.target.value);
+                                    }}
+                                    className="min-h-[34px] rounded-lg bg-white dark:bg-[#121428] border border-[#DDD8F6] dark:border-[#343866] px-2 text-[11px] font-extrabold tabular-nums outline-none"
+                                  />
+                                )}
+                              </div>
+                              <button
+                                type="submit"
+                                data-testid={`onboarding-save-edit-${task.id}`}
+                                className="min-h-[34px] px-3 rounded-xl bg-[#5B4BE7] text-white text-xs font-extrabold cursor-pointer shrink-0"
+                              >
+                                Save
+                              </button>
+                            </div>
                           </form>
                         ) : (
                           <div
@@ -1218,16 +1717,35 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                           >
                             <div className="min-w-0 flex-1">
                               <div className="text-sm font-extrabold truncate">{task.title}</div>
-                              <div className="text-[11px] font-bold text-[#FFE484] inline-flex items-center gap-1 mt-0.5">
-                                <Clock className="w-3 h-3" />
-                                <span>{formatDurationHuman(task.estimateMinutes)}</span>
+                              <div className="text-[11px] font-bold text-[#FFE484] inline-flex items-center gap-1.5 mt-0.5 tabular-nums">
+                                <Clock className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {task.preferredStartTime
+                                    ? `${formatMinutesTo12h(
+                                        parseHHMMToMinutes(task.preferredStartTime)
+                                      )} – ${formatMinutesTo12h(
+                                        parseHHMMToMinutes(task.preferredStartTime) +
+                                          task.estimateMinutes
+                                      )} · ${formatDurationHuman(task.estimateMinutes)}`
+                                    : task.dueByTime
+                                      ? `Finish by ${formatMinutesTo12h(
+                                          parseHHMMToMinutes(task.dueByTime)
+                                        )} · ${formatDurationHuman(task.estimateMinutes)}`
+                                      : `Smart fit · ${formatDurationHuman(task.estimateMinutes)}`}
+                                </span>
                               </div>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
                                 onClick={() =>
-                                  startEditingTask(task.id, task.title, task.estimateMinutes)
+                                  startEditingTask(
+                                    task.id,
+                                    task.title,
+                                    task.estimateMinutes,
+                                    task.preferredStartTime,
+                                    task.dueByTime
+                                  )
                                 }
                                 aria-label={`Edit ${task.title}`}
                                 data-testid={`onboarding-edit-task-${task.id}`}
@@ -1319,7 +1837,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 transition={{ duration: 0.22, ease: EASE_PREMIUM }}
                 className="flex-1 min-h-0 flex flex-col"
               >
-                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-4">
+                <div className="flex-1 min-h-0 overflow-y-auto py-3 flex flex-col gap-4">
                   <CharlieGuideHeader
                     mood="celebrating"
                     message={stepGuideNote}
@@ -1355,7 +1873,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                           <form
                             key={item.id}
                             onSubmit={commitEditingTask}
-                            className="rounded-xl bg-white dark:bg-[#13152A] border border-[#5B4BE7] p-2 flex items-center gap-1.5"
+                            className="rounded-xl bg-white dark:bg-[#13152A] border border-[#5B4BE7] p-2.5 space-y-2"
                           >
                             <input
                               type="text"
@@ -1363,14 +1881,46 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                               aria-label="Edit task title"
                               value={editTitleValue}
                               onChange={(e) => setEditTitleValue(e.target.value)}
-                              className="flex-1 min-w-0 min-h-[34px] rounded-lg bg-[#F8F7FE] dark:bg-[#1C1F3B] px-2 text-xs font-bold outline-none"
+                              className="w-full min-h-[34px] rounded-lg bg-[#F8F7FE] dark:bg-[#1C1F3B] px-2.5 text-xs font-bold outline-none"
                             />
-                            <button
-                              type="submit"
-                              className="min-h-[34px] px-2.5 rounded-lg bg-[#5B4BE7] text-white text-xs font-extrabold cursor-pointer"
-                            >
-                              Save
-                            </button>
+                            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="time"
+                                  aria-label="Edit task start time"
+                                  data-testid={`onboarding-preview-edit-time-${item.id}`}
+                                  value={editTimingMode === 'exact' ? editStartTime : formatMinutesToHHMM(item.startMinutes)}
+                                  onChange={(e) => {
+                                    if (!e.target.value) return;
+                                    setEditTimingMode('exact');
+                                    setEditStartTime(e.target.value);
+                                  }}
+                                  className="min-h-[32px] rounded-lg bg-[#F8F7FE] dark:bg-[#1C1F3B] border border-[#DFDAFA] dark:border-[#343866] px-2 text-[11px] font-extrabold tabular-nums outline-none"
+                                />
+                                <select
+                                  aria-label="Edit task duration"
+                                  value={
+                                    TASK_DURATION_OPTIONS.some((o) => o.value === editDurationValue)
+                                      ? editDurationValue
+                                      : 60
+                                  }
+                                  onChange={(e) => setEditDurationValue(Number(e.target.value))}
+                                  className="min-h-[32px] rounded-lg bg-[#F8F7FE] dark:bg-[#1C1F3B] border border-[#DFDAFA] dark:border-[#343866] px-2 text-[11px] font-extrabold tabular-nums outline-none"
+                                >
+                                  {TASK_DURATION_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <button
+                                type="submit"
+                                className="min-h-[32px] px-3 rounded-lg bg-[#5B4BE7] text-white text-xs font-extrabold cursor-pointer"
+                              >
+                                Save
+                              </button>
+                            </div>
                           </form>
                         ) : (
                           <div
@@ -1383,6 +1933,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                                 {item.isTomorrow ? 'Tomorrow · ' : ''}
                                 {formatMinutesTo12h(item.startMinutes)} –{' '}
                                 {formatMinutesTo12h(item.endMinutes)}
+                                {item.dueByTime
+                                  ? ` · Due ${formatMinutesTo12h(parseHHMMToMinutes(item.dueByTime))}`
+                                  : ''}
                               </div>
                               <div className="text-sm font-extrabold truncate">{item.title}</div>
                             </div>
@@ -1390,7 +1943,13 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  startEditingTask(item.id, item.title, item.estimateMinutes)
+                                  startEditingTask(
+                                    item.id,
+                                    item.title,
+                                    item.estimateMinutes,
+                                    item.preferredStartTime ?? formatMinutesToHHMM(item.startMinutes),
+                                    item.dueByTime
+                                  )
                                 }
                                 aria-label={`Edit ${item.title}`}
                                 className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition cursor-pointer"
@@ -1463,16 +2022,14 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                   >
                     <Sparkles className="w-4 h-4" />
                     <span>
-                      {isSignedIn
-                        ? signingIn
-                          ? 'Opening your timeline…'
-                          : 'Open My Timeline'
-                        : 'Claim Free Founding Access'}
+                      {signingIn ? 'Opening your calm day…' : 'Open My Calm Day'}
                     </span>
                     <ArrowRight className="w-4 h-4" />
                   </motion.button>
                   <p className="text-center text-[11px] font-bold text-[#6E708D] dark:text-[#9CA0C4]">
-                    Prioritize Beta · Founding Cohort (50 Spots) — Pro unlocked for life
+                    {isSignedIn
+                      ? 'Prioritize Beta · Founding Cohort (50 Spots) — Pro unlocked for life'
+                      : 'Jump right into your live schedule — save your Founding 50 spot anytime'}
                   </p>
                 </div>
               </motion.section>

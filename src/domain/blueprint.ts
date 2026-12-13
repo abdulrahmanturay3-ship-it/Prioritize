@@ -474,7 +474,7 @@ export function updateAnchorStartTime(
 ): OnboardingAnchorDraft {
   const prevStart = parseHHMMToMinutes(anchor.startTime);
   const prevEnd = parseHHMMToMinutes(anchor.endTime);
-  const duration = Math.max(15, Math.min(120, prevEnd > prevStart ? prevEnd - prevStart : 30));
+  const duration = Math.max(15, Math.min(180, prevEnd > prevStart ? prevEnd - prevStart : 30));
   const nextStart = Math.max(0, Math.min(1435 - duration, parseHHMMToMinutes(nextStartHHMM)));
   return {
     ...anchor,
@@ -617,6 +617,8 @@ export type OnboardingPreviewItem =
       startMinutes: number;
       endMinutes: number;
       isTomorrow?: boolean;
+      preferredStartTime?: string;
+      dueByTime?: string;
     };
 
 /**
@@ -664,6 +666,7 @@ export function computeOnboardingPreviewTimeline(
         startMinutes: start,
         endMinutes: end,
         isTomorrow,
+        preferredStartTime: task.preferredStartTime,
       };
     }
 
@@ -675,6 +678,38 @@ export function computeOnboardingPreviewTimeline(
       );
       if (!hit) break;
       start = hit.endMinutes + 15;
+    }
+
+    // If the user gave a "Finish by" target time, ensure it finishes on or before dueByTime
+    if (task.dueByTime) {
+      const dueMin = parseHHMMToMinutes(task.dueByTime);
+      if (start + task.estimateMinutes > dueMin) {
+        const backPlaced = Math.max(draft.wakeMinutes, dueMin - task.estimateMinutes);
+        if (dueMin > nowMinutes && backPlaced + task.estimateMinutes <= dueMin) {
+          return {
+            kind: 'task' as const,
+            id: task.id,
+            title: task.title,
+            estimateMinutes: task.estimateMinutes,
+            startMinutes: backPlaced,
+            endMinutes: backPlaced + task.estimateMinutes,
+            isTomorrow: false,
+            dueByTime: task.dueByTime,
+          };
+        }
+        // Deadline already passed today — show cleanly before that deadline tomorrow
+        const tomorrowBackPlaced = Math.max(draft.wakeMinutes, dueMin - task.estimateMinutes);
+        return {
+          kind: 'task' as const,
+          id: task.id,
+          title: task.title,
+          estimateMinutes: task.estimateMinutes,
+          startMinutes: tomorrowBackPlaced,
+          endMinutes: tomorrowBackPlaced + task.estimateMinutes,
+          isTomorrow: true,
+          dueByTime: task.dueByTime,
+        };
+      }
     }
 
     if (start + task.estimateMinutes > effectiveSleepEnd) {
@@ -696,6 +731,7 @@ export function computeOnboardingPreviewTimeline(
         startMinutes: tomorrowStart,
         endMinutes: tomorrowStart + task.estimateMinutes,
         isTomorrow: true,
+        dueByTime: task.dueByTime,
       };
     }
 
@@ -709,6 +745,7 @@ export function computeOnboardingPreviewTimeline(
       startMinutes: start,
       endMinutes: end,
       isTomorrow: false,
+      dueByTime: task.dueByTime,
     };
   });
 
@@ -903,23 +940,40 @@ export function buildDayBlueprintFromOnboarding(
   const builtTasks: Task[] = validDraftTasks.map((t, idx) => {
     const targetDate = t.scheduledDateKey || todayKey;
     const targetDayStart = zonedDateKeyToDayStartMs(targetDate, tz);
+    const hasHardDueBy = Boolean(t.dueByTime && !t.preferredStartTime);
+    const dueByMin = hasHardDueBy && t.dueByTime ? parseHHMMToMinutes(t.dueByTime) : safeWorkEnd;
+    const resolvedDueMs = targetDayStart + dueByMin * MS_PER_MIN;
+    const rolledDueMs =
+      hasHardDueBy && targetDate === todayKey && resolvedDueMs <= nowMs
+        ? zonedDateKeyToDayStartMs(addDaysToDateKey(todayKey, 1), tz) + dueByMin * MS_PER_MIN
+        : resolvedDueMs;
+    const resolvedDueDate =
+      hasHardDueBy && targetDate === todayKey && resolvedDueMs <= nowMs
+        ? addDaysToDateKey(todayKey, 1)
+        : targetDate;
+
     return {
       id: `task-${t.id || idx + 1}`,
       projectId: primaryProjectId,
       title: t.title.trim(),
       notes: '',
       status: 'READY',
-      priority: t.priority,
+      priority: hasHardDueBy ? 'HIGH' : t.priority,
       estimateMinutes: Math.max(15, Math.min(240, t.estimateMinutes)),
       remainingMinutes: Math.max(15, Math.min(240, t.estimateMinutes)),
-      splittable: !t.preferredStartTime && t.estimateMinutes >= 60,
+      splittable: !t.preferredStartTime && !hasHardDueBy && t.estimateMinutes >= 60,
       minChunkMinutes: 30,
-      deadlineKind: idx === 0 || Boolean(t.scheduledDateKey) ? 'LOCAL_DATE_EOD' : 'NONE',
+      deadlineKind: hasHardDueBy
+        ? 'HARD_INSTANT'
+        : idx === 0 || Boolean(t.scheduledDateKey)
+          ? 'LOCAL_DATE_EOD'
+          : 'NONE',
       dueAt:
-        idx === 0 || Boolean(t.scheduledDateKey)
-          ? new Date(targetDayStart + safeWorkEnd * MS_PER_MIN).toISOString()
+        hasHardDueBy || idx === 0 || Boolean(t.scheduledDateKey)
+          ? new Date(rolledDueMs).toISOString()
           : null,
-      dueLocalDate: idx === 0 || Boolean(t.scheduledDateKey) ? targetDate : null,
+      dueLocalDate:
+        hasHardDueBy || idx === 0 || Boolean(t.scheduledDateKey) ? resolvedDueDate : null,
       version: 1,
       subtasks: [],
     };

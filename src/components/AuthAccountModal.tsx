@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Eye, EyeOff, Lock, Mail, User, X } from 'lucide-react';
 import { CharlieBlue } from './CharlieBlue';
@@ -25,6 +25,7 @@ interface AuthAccountModalProps {
   onEmailAuth: (payload: EmailAuthPayload) => Promise<boolean | void>;
   onForgotPassword?: (email: string) => Promise<void>;
   onContinueWithoutAccount?: () => void;
+  continueWithoutAccountLabel?: string;
 }
 
 const GoogleIcon: React.FC = () => (
@@ -72,6 +73,7 @@ export const AuthAccountModal: React.FC<AuthAccountModalProps> = ({
   onEmailAuth,
   onForgotPassword,
   onContinueWithoutAccount,
+  continueWithoutAccountLabel,
 }) => {
   const [mode, setMode] = useState<'signup' | 'signin'>(defaultMode);
   const [fullName, setFullName] = useState('');
@@ -80,6 +82,17 @@ export const AuthAccountModal: React.FC<AuthAccountModalProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [resetSent, setResetSent] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !signingIn) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, signingIn, onClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -352,7 +365,7 @@ export const AuthAccountModal: React.FC<AuthAccountModalProps> = ({
                 data-testid="save-modal-continue-local-btn"
                 className="w-full min-h-[38px] px-4 rounded-xl text-xs font-bold text-[#6E708D] dark:text-[#9CA0C4] hover:text-[#1A1B2E] dark:hover:text-white transition cursor-pointer"
               >
-                Continue without signing in →
+                {continueWithoutAccountLabel || 'Continue without signing in →'}
               </button>
             )}
           </motion.div>

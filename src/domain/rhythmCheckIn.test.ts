@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getContextualAuthCopy } from './guestAuthPrompt';
+import {
+  buildImmediateRhythmProposal,
+  extractMinutesFromHHMM,
+  formatWhileAwayPrompt,
+} from './rhythmCheckIn';
+
+test('getContextualAuthCopy tailors psychological messaging per Promise Land trigger', () => {
+  const charlie = getContextualAuthCopy('charlie_blue', 'Alex');
+  assert.match(charlie.title, /Charlie Blue/i);
+  assert.match(charlie.subtitle, /Alex,/);
+
+  const event = getContextualAuthCopy('add_event', 'Friend');
+  assert.match(event.title, /Save your new event/i);
+  assert.ok(!event.subtitle.includes('Friend,'));
+
+  const exit = getContextualAuthCopy('exit_save', 'Sam');
+  assert.match(exit.title, /Save the day you just built/i);
+  assert.match(exit.subtitle, /Sam,/);
+});
+
+test('buildImmediateRhythmProposal proposes shifting daily rhythm when actual time differs by >= 30m', () => {
+  const minorShift = buildImmediateRhythmProposal({
+    itemTitle: 'Breakfast',
+    routineId: 'r-breakfast',
+    scheduledMinutes: 510, // 8:30 AM
+    actualMinutes: 525, // 8:45 AM (only 15m diff)
+  });
+  assert.equal(minorShift, null);
+
+  const realShift = buildImmediateRhythmProposal({
+    itemTitle: 'Breakfast',
+    routineId: 'r-breakfast',
+    scheduledMinutes: 510, // 8:30 AM
+    actualMinutes: 840, // 2:00 PM
+  });
+  assert.ok(realShift);
+  assert.equal(realShift.suggestedMinutes, 840);
+  assert.match(realShift.headline, /2 PM/);
+  assert.match(realShift.body, /8:30 AM/);
+});
+
+test('formatWhileAwayPrompt adapts honestly for recharge vs focus items and parses HH:MM safely', () => {
+  const recharge = formatWhileAwayPrompt({
+    title: 'Lunch break',
+    startLabel: '12:30 PM',
+    isRecharge: true,
+    elapsedCount: 2,
+  });
+  assert.match(recharge.headerBadge, /While you were away · 2 happened/);
+  assert.match(recharge.question, /What about Lunch break/);
+
+  const task = formatWhileAwayPrompt({
+    title: 'Draft pitch deck',
+    startLabel: '10:00 AM',
+    isRecharge: false,
+    elapsedCount: 1,
+  });
+  assert.equal(task.headerBadge, 'While you were away');
+  assert.match(task.question, /Honestly, did you get to finish/);
+
+  assert.equal(extractMinutesFromHHMM('14:15'), 855);
+  assert.equal(extractMinutesFromHHMM('invalid'), null);
+});

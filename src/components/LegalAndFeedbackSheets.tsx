@@ -28,33 +28,46 @@ export const LegalSheet: React.FC<LegalSheetProps> = ({
       subtitle="Clear, plain-English terms for your data and account."
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-1 bg-[#F2F0FB] p-1 rounded-xl">
+        <div
+          role="tablist"
+          aria-label="Legal documents"
+          className="grid grid-cols-2 gap-1 bg-[#F2F0FB] p-1 rounded-xl"
+        >
           <button
+            id="legal-tab-privacy"
             type="button"
+            role="tab"
+            aria-selected={tab === 'privacy'}
+            aria-controls="legal-panel"
             onClick={() => setTab('privacy')}
-            className={`min-h-[36px] rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[44px] sm:min-h-[36px] rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
               tab === 'privacy'
                 ? 'bg-white text-[#4332C8] shadow-2xs'
-                : 'text-[#6A6C89] hover:text-[#1A1B2E]'
+                : 'text-[#52546E] hover:text-[#1A1B2E]'
             }`}
           >
-            <Shield className="w-3.5 h-3.5" />
+            <Shield className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Privacy Policy</span>
           </button>
           <button
+            id="legal-tab-terms"
             type="button"
+            role="tab"
+            aria-selected={tab === 'terms'}
+            aria-controls="legal-panel"
             onClick={() => setTab('terms')}
-            className={`min-h-[36px] rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[44px] sm:min-h-[36px] rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
               tab === 'terms'
                 ? 'bg-white text-[#4332C8] shadow-2xs'
-                : 'text-[#6A6C89] hover:text-[#1A1B2E]'
+                : 'text-[#52546E] hover:text-[#1A1B2E]'
             }`}
           >
-            <FileText className="w-3.5 h-3.5" />
+            <FileText className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Terms of Service</span>
           </button>
         </div>
 
+        <div id="legal-panel" role="tabpanel" aria-labelledby={`legal-tab-${tab}`}>
         {tab === 'privacy' ? (
           <div className="space-y-3 text-xs text-[#52546E] leading-relaxed">
             <div>
@@ -129,6 +142,7 @@ export const LegalSheet: React.FC<LegalSheetProps> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
     </BottomSheet>
   );
@@ -217,30 +231,37 @@ export const FeedbackSheet: React.FC<FeedbackSheetProps> = ({
                 <button
                   key={id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setCategory(id)}
-                  className={`min-h-[42px] rounded-2xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  className={`min-h-[44px] rounded-2xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
                     active
                       ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white'
-                      : 'bg-white border-[#E6E3F4] text-[#52546E] hover:border-[#C9C1F6]'
+                      : 'bg-white border-[#E6E3F4] text-[#4A4C66] hover:border-[#C9C1F6]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{label}</span>
                 </button>
               );
             })}
           </div>
 
-          <textarea
-            rows={4}
-            value={message}
-            onChange={(e) => {
-              setMessage(e.target.value);
-              if (submitError) setSubmitError(null);
-            }}
-            placeholder="Describe what happened or what would make Prioritize easier for you..."
-            className="w-full rounded-2xl bg-[#F7F6FF] border border-[#E3DFF5] focus:border-[#5B4BE7] focus:bg-white p-3.5 text-sm font-medium text-[#1A1B2E] outline-none resize-none"
-          />
+          <div>
+            <label htmlFor="feedback-message-input" className="sr-only">
+              Describe your bug, idea, or question
+            </label>
+            <textarea
+              id="feedback-message-input"
+              rows={4}
+              value={message}
+              onChange={(e) => {
+                setMessage(e.target.value);
+                if (submitError) setSubmitError(null);
+              }}
+              placeholder="Describe what happened or what would make Prioritize easier for you..."
+              className="w-full rounded-2xl bg-[#F7F6FF] border border-[#E3DFF5] focus:border-[#5B4BE7] focus:bg-white p-3.5 text-sm font-medium text-[#1A1B2E] placeholder:text-[#595B75] outline-none resize-none"
+            />
+          </div>
 
           {submitError && (
             <div
@@ -259,7 +280,7 @@ export const FeedbackSheet: React.FC<FeedbackSheetProps> = ({
             {submitting ? 'Sending...' : 'Send Feedback'}
           </button>
 
-          <p className="text-[11px] text-center text-[#6A6C89] font-medium">
+          <p className="text-[11px] text-center text-[#52546E] font-medium">
             Prefer email? Write to{' '}
             <a
               href={`mailto:${OFFICIAL_APP_EMAIL}`}

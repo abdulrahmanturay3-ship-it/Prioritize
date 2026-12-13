@@ -4,13 +4,21 @@ import { createInitialOnboardingDraft } from './blueprint';
 import {
   ENERGY_RHYTHM_OPTIONS,
   ONBOARDING_STEPS,
+  POPULAR_RECHARGE_PRESETS,
   PSYCHOLOGY_STYLE_OPTIONS,
+  addOnboardingAnchor,
   addOnboardingTask,
   applyPsychologyStyleToDraft,
+  computeDurationFromTimeRange,
+  computeEndHHMMFromStartAndDuration,
+  computePresetRechargeStartHHMM,
   detectMatchingEnergyRhythm,
   extractFirstName,
+  getAnchorDurationMinutes,
   getOnboardingProgressPercent,
+  removeOnboardingAnchor,
   removeOnboardingTask,
+  updateOnboardingAnchor,
   updateOnboardingTask,
 } from './onboardingSteps';
 
@@ -73,4 +81,55 @@ test('user-owned onboarding tasks support add, edit, and true delete without gho
 
   tasks = removeOnboardingTask(tasks, 't-2');
   assert.deepEqual(tasks, [], 'Deleting the final task must leave the list truly empty');
+});
+
+test('custom recharge anchors support popular presets, custom add, duration edits, and delete', () => {
+  const start = computePresetRechargeStartHHMM(POPULAR_RECHARGE_PRESETS[0], 450, 1350);
+  let anchors = addOnboardingAnchor([], {
+    id: 'custom-gym',
+    title: 'Gym session',
+    startTime: start,
+    durationMinutes: 90,
+    category: 'BREAK',
+  });
+  assert.equal(anchors.length, 1);
+  assert.equal(getAnchorDurationMinutes(anchors[0]), 90);
+
+  anchors = updateOnboardingAnchor(anchors, 'custom-gym', {
+    title: 'Getting ready + Gym',
+    startTime: '07:30',
+    durationMinutes: 120,
+  });
+  assert.equal(anchors[0].title, 'Getting ready + Gym');
+  assert.equal(anchors[0].startTime, '07:30');
+  assert.equal(anchors[0].endTime, '09:30');
+  assert.equal(getAnchorDurationMinutes(anchors[0]), 120);
+
+  anchors = removeOnboardingAnchor(anchors, 'custom-gym');
+  assert.equal(anchors.length, 0);
+});
+
+test('onboarding tasks support up to 4h duration, exact start/end time ranges, and finish-by deadlines', () => {
+  assert.equal(computeDurationFromTimeRange('14:00', '16:30'), 150);
+  assert.equal(computeEndHHMMFromStartAndDuration('14:00', 180), '17:00');
+
+  let tasks = addOnboardingTask([], 'Deep studio block', 180, 't-exact', {
+    preferredStartTime: '14:00',
+  });
+  assert.equal(tasks[0].estimateMinutes, 180);
+  assert.equal(tasks[0].preferredStartTime, '14:00');
+  assert.equal(tasks[0].dueByTime, undefined);
+
+  tasks = addOnboardingTask(tasks, 'Submit report', 60, 't-due', {
+    dueByTime: '18:00',
+  });
+  assert.equal(tasks[1].dueByTime, '18:00');
+  assert.equal(tasks[1].preferredStartTime, undefined);
+
+  tasks = updateOnboardingTask(tasks, 't-exact', {
+    estimateMinutes: 240,
+    preferredStartTime: '15:00',
+  });
+  assert.equal(tasks[0].estimateMinutes, 240);
+  assert.equal(tasks[0].preferredStartTime, '15:00');
 });

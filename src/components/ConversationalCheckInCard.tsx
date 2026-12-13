@@ -14,6 +14,7 @@ import {
 import { MISSED_CHECKIN_REASONS } from '../domain/timelineExecution';
 import { formatDurationHuman, formatTimeShort } from '../domain/scheduler';
 import type { QuickMovePreset } from '../domain/quickReschedule';
+import { extractMinutesFromHHMM, formatWhileAwayPrompt } from '../domain/rhythmCheckIn';
 import { SPRING_SNAPPY, triggerHaptic } from '../lib/microInteractions';
 import { playSfx } from '../lib/appSfx';
 
@@ -27,11 +28,14 @@ export interface CheckInQueueItem {
   blockId?: string;
   taskId?: string;
   routineKey?: string;
+  routineId?: string;
+  isRecharge?: boolean;
 }
 
 interface ConversationalCheckInCardProps {
   queue: CheckInQueueItem[];
   onConfirmDone: (item: CheckInQueueItem) => void;
+  onConfirmDoneAtTime?: (item: CheckInQueueItem, actualMinutes: number) => void;
   onConfirmMissed: (
     item: CheckInQueueItem,
     reason: string,
@@ -42,7 +46,7 @@ interface ConversationalCheckInCardProps {
   onEditEvent?: (eventId: string) => void;
 }
 
-type InlineDrawer = 'NONE' | 'MOVE' | 'WHY';
+type InlineDrawer = 'NONE' | 'MOVE' | 'WHY' | 'ACTUAL_TIME';
 
 /**
  * Executive Daily Check-In Triage Strip (benchmarked against Sunsama / Akiflow / Structured):
@@ -54,6 +58,7 @@ type InlineDrawer = 'NONE' | 'MOVE' | 'WHY';
 export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps> = ({
   queue,
   onConfirmDone,
+  onConfirmDoneAtTime,
   onConfirmMissed,
   onQuickMove,
   onEditEvent,
@@ -64,11 +69,19 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
   const [snoozedForSession, setSnoozedForSession] = useState(false);
   const [selectedReason, setSelectedReason] = useState<string>('');
   const [customNote, setCustomNote] = useState('');
+  const [actualTimeValue, setActualTimeValue] = useState(() => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  });
 
   useEffect(() => {
     setDrawer('NONE');
     setSelectedReason('');
     setCustomNote('');
+    const now = new Date();
+    setActualTimeValue(
+      `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+    );
   }, [current?.id]);
 
   // If the user resolves down to 1 item, collapse the multi-item list automatically
@@ -148,56 +161,58 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
       className="rounded-[20px] bg-white dark:bg-[#171929] border border-[#DED8FF] dark:border-[#2C2F48] px-4 py-3.5 shadow-2xs space-y-2.5"
     >
       {/* Compact Header Metadata + Review All / Later controls */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] min-w-0">
-          <span className="whitespace-nowrap">Quick Check-In</span>
-          <span aria-hidden="true" className="text-[#C7C1F4] dark:text-[#4F5477]">·</span>
-          <span className="tabular-nums text-[#5D607D] dark:text-[#A4ABC9] whitespace-nowrap">
-            {remainingCount > 1 ? `${remainingCount} earlier` : formatTimeShort(current.startMs)}
-          </span>
-          {remainingCount > 1 && (
-            <>
+      {(() => {
+        const promptMeta = formatWhileAwayPrompt({
+          title: current.title,
+          startLabel: formatTimeShort(current.startMs),
+          isRecharge: Boolean(current.isRecharge),
+          elapsedCount: remainingCount,
+        });
+        return (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] min-w-0">
+              <span className="whitespace-nowrap">{promptMeta.headerBadge}</span>
               <span aria-hidden="true" className="text-[#C7C1F4] dark:text-[#4F5477]">·</span>
-              <span className="tabular-nums text-[#767894] dark:text-[#8E96B8] truncate">
+              <span className="tabular-nums text-[#5D607D] dark:text-[#A4ABC9] truncate">
                 {formatTimeShort(current.startMs)}
               </span>
-            </>
-          )}
-        </div>
+            </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {remainingCount > 1 && (
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('select');
-                setListExpanded((v) => !v);
-                setDrawer('NONE');
-              }}
-              aria-expanded={listExpanded}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] hover:opacity-80 whitespace-nowrap cursor-pointer"
-            >
-              <span>{listExpanded ? 'Focus one' : `Review all (${remainingCount})`}</span>
-              {listExpanded ? (
-                <ChevronUp className="w-3 h-3" />
-              ) : (
-                <ChevronDown className="w-3 h-3" />
+            <div className="flex items-center gap-2 shrink-0">
+              {remainingCount > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('select');
+                    setListExpanded((v) => !v);
+                    setDrawer('NONE');
+                  }}
+                  aria-expanded={listExpanded}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] hover:opacity-80 whitespace-nowrap cursor-pointer"
+                >
+                  <span>{listExpanded ? 'Focus one' : `Review all (${remainingCount})`}</span>
+                  {listExpanded ? (
+                    <ChevronUp className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
+                </button>
               )}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic('tap');
-              setSnoozedForSession(true);
-            }}
-            aria-label="Review later"
-            className="text-[11px] font-bold text-[#6E6F8C] dark:text-[#9CA3C4] hover:text-[#1A1B2E] dark:hover:text-white whitespace-nowrap cursor-pointer transition"
-          >
-            Later
-          </button>
-        </div>
-      </div>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('tap');
+                  setSnoozedForSession(true);
+                }}
+                aria-label="Review later"
+                className="text-[11px] font-bold text-[#6E6F8C] dark:text-[#9CA3C4] hover:text-[#1A1B2E] dark:hover:text-white whitespace-nowrap cursor-pointer transition"
+              >
+                Later
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {listExpanded && remainingCount > 1 ? (
         /* Fast multi-item batch triage list */
@@ -248,15 +263,27 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
           ))}
         </div>
       ) : (
-        /* Focused single-item executive triage row */
+        /* Focused single-item honest psychological check-in */
         <div className="space-y-2.5">
-          <div className="flex items-baseline justify-between gap-3">
-            <h3 className="text-[15px] font-extrabold text-[#1A1B2E] dark:text-white leading-snug truncate">
-              {current.title}
-            </h3>
-            <span className="text-[11px] font-semibold text-[#646683] dark:text-[#9CA3C4] tabular-nums whitespace-nowrap shrink-0">
-              {formatTimeShort(current.startMs)} – {formatTimeShort(current.endMs)}
-            </span>
+          <div className="space-y-0.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <h3 className="text-[15px] font-extrabold text-[#1A1B2E] dark:text-white leading-snug truncate">
+                {current.title}
+              </h3>
+              <span className="text-[11px] font-semibold text-[#646683] dark:text-[#9CA3C4] tabular-nums whitespace-nowrap shrink-0">
+                {formatTimeShort(current.startMs)} – {formatTimeShort(current.endMs)}
+              </span>
+            </div>
+            <p className="text-xs font-medium text-[#52546E] dark:text-[#A4ABC9] leading-snug">
+              {
+                formatWhileAwayPrompt({
+                  title: current.title,
+                  startLabel: formatTimeShort(current.startMs),
+                  isRecharge: Boolean(current.isRecharge),
+                  elapsedCount: remainingCount,
+                }).question
+              }
+            </p>
           </div>
 
           {/* 3 Instant Action-First Buttons: Done · Move · Skip */}
@@ -307,20 +334,39 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
             </motion.button>
           </div>
 
-          {/* Quiet optional "Log why" trigger (never forced!) */}
-          <div className="flex items-center justify-between pt-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('select');
-                setDrawer((prev) => (prev === 'WHY' ? 'NONE' : 'WHY'));
-              }}
-              aria-expanded={drawer === 'WHY'}
-              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#646683] dark:text-[#9CA3C4] hover:text-[#5B4BE7] dark:hover:text-[#A9A2FF] transition cursor-pointer"
-            >
-              <MessageSquarePlus className="w-3 h-3" />
-              <span>{drawer === 'WHY' ? 'Hide note' : 'Add a quick note (optional)'}</span>
-            </button>
+          {/* Quiet optional learning controls: Different time · Add a quick note */}
+          <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+            <div className="flex items-center gap-3 flex-wrap">
+              {onConfirmDoneAtTime && (
+                <button
+                  type="button"
+                  data-testid="checkin-different-time-btn"
+                  onClick={() => {
+                    triggerHaptic('select');
+                    setDrawer((prev) => (prev === 'ACTUAL_TIME' ? 'NONE' : 'ACTUAL_TIME'));
+                  }}
+                  aria-expanded={drawer === 'ACTUAL_TIME'}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] hover:underline transition cursor-pointer whitespace-nowrap"
+                >
+                  <Clock className="w-3 h-3" />
+                  <span>
+                    {drawer === 'ACTUAL_TIME' ? 'Hide time' : 'Did it at another time'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('select');
+                  setDrawer((prev) => (prev === 'WHY' ? 'NONE' : 'WHY'));
+                }}
+                aria-expanded={drawer === 'WHY'}
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#646683] dark:text-[#9CA3C4] hover:text-[#5B4BE7] dark:hover:text-[#A9A2FF] transition cursor-pointer whitespace-nowrap"
+              >
+                <MessageSquarePlus className="w-3 h-3" />
+                <span>{drawer === 'WHY' ? 'Hide note' : 'Add a quick note'}</span>
+              </button>
+            </div>
             <span className="text-[11px] font-medium text-[#767894] dark:text-[#848CAE] tabular-nums">
               {formatDurationHuman(current.durationMinutes)}
             </span>
@@ -439,6 +485,50 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                   </button>
                 </div>
               </motion.div>
+            )}
+            {drawer === 'ACTUAL_TIME' && onConfirmDoneAtTime && (
+              <motion.form
+                key="actual-time-drawer"
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.14 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const mins = extractMinutesFromHHMM(actualTimeValue);
+                  if (mins === null) return;
+                  triggerHaptic('success');
+                  playSfx('complete');
+                  onConfirmDoneAtTime(current, mins);
+                }}
+                className="pt-2 border-t border-[#EFEDFB] dark:border-[#262940] flex items-center justify-between gap-2 flex-wrap"
+              >
+                <label
+                  htmlFor="checkin-actual-time-input"
+                  className="text-xs font-bold text-[#3D405C] dark:text-[#D5D9EE]"
+                >
+                  What time did you actually do it?
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="checkin-actual-time-input"
+                    data-testid="checkin-actual-time-input"
+                    type="time"
+                    value={actualTimeValue}
+                    onChange={(e) => {
+                      if (e.target.value) setActualTimeValue(e.target.value);
+                    }}
+                    className="min-h-[36px] rounded-xl bg-[#F7F6FF] dark:bg-[#1E2133] border border-[#E4DFF8] dark:border-[#343958] px-2.5 text-xs font-extrabold tabular-nums text-[#1A1B2E] dark:text-white outline-none focus:border-[#5B4BE7]"
+                  />
+                  <button
+                    type="submit"
+                    data-testid="checkin-actual-time-submit"
+                    className="min-h-[36px] px-3.5 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-xs font-extrabold whitespace-nowrap transition cursor-pointer"
+                  >
+                    Save &amp; Learn
+                  </button>
+                </div>
+              </motion.form>
             )}
           </AnimatePresence>
         </div>

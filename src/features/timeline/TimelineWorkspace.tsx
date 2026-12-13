@@ -283,6 +283,8 @@ export const TimelineWorkspace: React.FC<TimelineWorkspaceProps> = ({ app }) => 
               onUpdateRoutine={app.handleUpdateRoutine}
               onDeleteRoutine={app.handleDeleteRoutine}
               onOpenHabits={() => app.openCharlieHub('habits')}
+              isGuest={!app.firebaseUser}
+              onPromptSaveAccount={() => app.openContextualAuth('save_plan')}
               canUndo={app.canUndo}
               canRedo={app.canRedo}
               undoLabel={app.undoLabel}

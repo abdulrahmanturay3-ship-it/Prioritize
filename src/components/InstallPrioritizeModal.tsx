@@ -15,26 +15,37 @@ interface InstallPrioritizeModalProps {
   open: boolean;
   onClose: () => void;
   onOpenApp?: () => void;
+  initialTab?: 'android' | 'ios' | 'desktop';
 }
 
 export const InstallPrioritizeModal: React.FC<InstallPrioritizeModalProps> = ({
   open,
   onClose,
   onOpenApp,
+  initialTab,
 }) => {
   const { isInstallable, isInstalled, isIOS, platform, install } = usePWAInstall();
   const [tab, setTab] = useState<'android' | 'ios' | 'desktop'>(
-    isIOS ? 'ios' : platform === 'android' ? 'android' : 'android'
+    initialTab ?? (isIOS ? 'ios' : platform === 'android' ? 'android' : 'android')
   );
   const [installing, setInstalling] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      setTab(isIOS ? 'ios' : platform);
+      setTab(initialTab ?? (isIOS ? 'ios' : platform));
       setStatusMessage(null);
     }
-  }, [open, isIOS, platform]);
+  }, [open, initialTab, isIOS, platform]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   const handleInstallNow = async () => {
     if (!isInstallable) return;
@@ -62,7 +73,7 @@ export const InstallPrioritizeModal: React.FC<InstallPrioritizeModalProps> = ({
           onClick={onClose}
           role="dialog"
           aria-modal="true"
-          aria-label="Install Prioritize on your phone"
+          aria-labelledby="install-modal-title"
         >
           <motion.div
             initial={{ y: 28, opacity: 0, scale: 0.97 }}
@@ -83,10 +94,13 @@ export const InstallPrioritizeModal: React.FC<InstallPrioritizeModalProps> = ({
                   className="w-11 h-11 rounded-2xl shadow-sm shrink-0"
                 />
                 <div className="min-w-0">
-                  <h2 className="font-['Plus_Jakarta_Sans'] text-lg font-extrabold tracking-tight leading-snug">
+                  <h2
+                    id="install-modal-title"
+                    className="font-['Plus_Jakarta_Sans'] text-lg font-extrabold tracking-tight leading-snug"
+                  >
                     Install Prioritize
                   </h2>
-                  <p className="text-xs font-medium text-[#5C5E7A] dark:text-[#A4A8C7]">
+                  <p className="text-xs font-medium text-[#52546E] dark:text-[#A4A8C7]">
                     Full-screen Home Screen app · faster focus pings
                   </p>
                 </div>
@@ -95,9 +109,9 @@ export const InstallPrioritizeModal: React.FC<InstallPrioritizeModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Close install guide"
-                className="w-9 h-9 rounded-xl bg-[#F4F3FC] dark:bg-[#232645] text-[#4B4D6B] dark:text-[#C5C8E4] hover:text-[#151628] dark:hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                className="w-11 h-11 sm:w-9 sm:h-9 rounded-xl bg-[#F4F3FC] dark:bg-[#232645] text-[#4B4D6B] dark:text-[#C5C8E4] hover:text-[#151628] dark:hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
@@ -124,7 +138,7 @@ export const InstallPrioritizeModal: React.FC<InstallPrioritizeModalProps> = ({
                       onClick={() => void handleInstallNow()}
                       className="w-full min-h-[50px] px-5 py-3 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] disabled:opacity-60 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(91,75,231,0.28)] transition cursor-pointer"
                     >
-                      <Download className="w-4 h-4" />
+                      <Download className="w-4 h-4" aria-hidden="true" />
                       <span>{installing ? 'Adding to Home Screen…' : 'Install Prioritize Now'}</span>
                     </button>
                   )}
@@ -144,14 +158,16 @@ export const InstallPrioritizeModal: React.FC<InstallPrioritizeModalProps> = ({
                     ).map((item) => (
                       <button
                         key={item.id}
+                        id={`install-tab-${item.id}`}
                         type="button"
                         role="tab"
                         aria-selected={tab === item.id}
+                        aria-controls="install-guide-panel"
                         onClick={() => setTab(item.id)}
-                        className={`min-h-[34px] rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                        className={`min-h-[44px] sm:min-h-[36px] rounded-lg text-xs font-extrabold transition cursor-pointer ${
                           tab === item.id
                             ? 'bg-white dark:bg-[#2E325C] text-[#4332C8] dark:text-white shadow-2xs'
-                            : 'text-[#5C5E7A] dark:text-[#A4A8C7]'
+                            : 'text-[#52546E] dark:text-[#B8BBD8]'
                         }`}
                       >
                         {item.label}
@@ -159,6 +175,7 @@ export const InstallPrioritizeModal: React.FC<InstallPrioritizeModalProps> = ({
                     ))}
                   </div>
 
+                  <div id="install-guide-panel" role="tabpanel" aria-labelledby={`install-tab-${tab}`}>
                   {tab === 'ios' ? (
                     <div className="space-y-2.5" data-testid="ios-install-guide">
                       <div className="rounded-2xl bg-[#FAF9FE] dark:bg-[#1F223F] border border-[#E8E5F8] dark:border-[#2C3056] p-3.5 flex items-start gap-3">
@@ -234,6 +251,7 @@ export const InstallPrioritizeModal: React.FC<InstallPrioritizeModalProps> = ({
                       </div>
                     </div>
                   )}
+                  </div>
                 </>
               )}
 

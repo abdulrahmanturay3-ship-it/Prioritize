@@ -3,6 +3,7 @@ import { BottomSheet } from '../../components/primitives/BottomSheet';
 import { FeedbackSheet, LegalSheet } from '../../components/LegalAndFeedbackSheets';
 import { InstallPrioritizeModal } from '../../components/InstallPrioritizeModal';
 import { AuthAccountModal } from '../../components/AuthAccountModal';
+import { getContextualAuthCopy } from '../../domain/guestAuthPrompt';
 import { EventEditSheet } from '../timeline/EventEditSheet';
 import type { PrioritizeAppController } from '../../hooks/usePrioritizeApp';
 
@@ -60,7 +61,7 @@ const SHORTCUT_ITEMS: ReadonlyArray<{ keys: string[]; label: string }> = [
   { keys: ['1'], label: 'Go to Today timeline' },
   { keys: ['2'], label: 'Go to Calendar' },
   { keys: ['3'], label: 'Go to Inbox & Upcoming' },
-  { keys: ['4'], label: 'Go to Settings' },
+  { keys: ['4'], label: 'Go to Dashboard' },
   { keys: ['←', '→', '↑', '↓'], label: 'Move between dates in Calendar' },
   { keys: ['T'], label: 'Jump to Today in Calendar' },
   { keys: ['Space'], label: 'Pause or resume active Focus timer' },
@@ -341,22 +342,37 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
         onClose={() => app.setInstallModalOpen(false)}
       />
 
-      <AuthAccountModal
-        open={app.authModalOpen}
-        onClose={() => app.setAuthModalOpen(false)}
-        signingIn={app.authLoading}
-        authError={app.authError}
-        onGoogleAuth={async () => {
-          await app.handleGoogleSignIn();
-        }}
-        onFacebookAuth={async () => {
-          await app.handleFacebookSignIn();
-        }}
-        onEmailAuth={async (creds) => {
-          await app.handleEmailSignInOrSignUp(creds);
-        }}
-        onForgotPassword={app.handleSendPasswordReset}
-      />
+      {(() => {
+        const authCopy = getContextualAuthCopy(
+          app.authPromptReason,
+          app.workspace?.user.displayName
+        );
+        return (
+          <AuthAccountModal
+            open={app.authModalOpen}
+            onClose={() => app.setAuthModalOpen(false)}
+            title={authCopy.title}
+            subtitle={authCopy.subtitle}
+            badgeText={authCopy.badgeText}
+            signingIn={app.authLoading}
+            authError={app.authError}
+            onGoogleAuth={async () => {
+              await app.handleGoogleSignIn();
+            }}
+            onFacebookAuth={async () => {
+              await app.handleFacebookSignIn();
+            }}
+            onEmailAuth={async (creds) => {
+              await app.handleEmailSignInOrSignUp(creds);
+            }}
+            onForgotPassword={app.handleSendPasswordReset}
+            onContinueWithoutAccount={
+              !app.firebaseUser ? app.handleContinueAuthLocally : undefined
+            }
+            continueWithoutAccountLabel={authCopy.dismissLabel}
+          />
+        );
+      })()}
     </>
   );
 };

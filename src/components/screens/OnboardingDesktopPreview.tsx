@@ -131,7 +131,11 @@ export const OnboardingDesktopPreview: React.FC<OnboardingDesktopPreviewProps> =
                     <span className="text-xs font-bold text-white truncate">{task.title}</span>
                   </div>
                   <span className="text-[11px] font-bold text-[#FFE484] tabular-nums shrink-0">
-                    {task.estimateMinutes}m
+                    {task.estimateMinutes >= 60
+                      ? task.estimateMinutes % 60 === 0
+                        ? `${Math.floor(task.estimateMinutes / 60)}h`
+                        : `${Math.floor(task.estimateMinutes / 60)}h ${task.estimateMinutes % 60}m`
+                      : `${task.estimateMinutes}m`}
                   </span>
                 </div>
               ))}

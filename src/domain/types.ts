@@ -58,6 +58,7 @@ export interface OnboardingTaskDraft {
   priority: Priority;
   scheduledDateKey?: string; // YYYY-MM-DD
   preferredStartTime?: string; // HH:MM
+  dueByTime?: string; // HH:MM target completion deadline
 }
 
 export type UsageStyle = 'TIMELINE' | 'TIMERS' | 'RECOVERY';

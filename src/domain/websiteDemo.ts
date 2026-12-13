@@ -359,3 +359,216 @@ export function resolveInstallGuideTab(
   if (platform === 'android') return 'android';
   return 'desktop';
 }
+
+export interface CraftHabitDemo {
+  id: string;
+  title: string;
+  craftArea: string;
+  timeWindow: string;
+  durationLabel: string;
+  progressLabel: string;
+  cadenceLabel: string;
+  completedDays: number;
+  targetDays: number;
+  note: string;
+}
+
+export const CRAFT_HABIT_DEMOS: readonly CraftHabitDemo[] = [
+  {
+    id: 'craft-singing',
+    title: 'Practice singing & vocal craft',
+    craftArea: 'Music & Craft',
+    timeWindow: '5:00 PM – 7:00 PM',
+    durationLabel: '2h daily',
+    progressLabel: 'Day 4 of 14',
+    cadenceLabel: 'Every day · Daily Habit',
+    completedDays: 4,
+    targetDays: 14,
+    note: 'Shows up as its own calm amber-tinted Habit block on your timeline—protected alongside work so your craft never gets crowded out.',
+  },
+  {
+    id: 'craft-reading',
+    title: 'Deep reading without phone',
+    craftArea: 'Learning',
+    timeWindow: '8:30 PM – 9:15 PM',
+    durationLabel: '45m daily',
+    progressLabel: 'Day 9 of 30',
+    cadenceLabel: 'Every evening · Daily Habit',
+    completedDays: 9,
+    targetDays: 30,
+    note: 'A quiet evening wind-down anchor before sleep. Tap Done once and Charlie Blue tracks your 30-day streak automatically.',
+  },
+  {
+    id: 'craft-building',
+    title: 'Ship one small creative milestone',
+    craftArea: 'Personal Project',
+    timeWindow: '9:30 AM – 11:00 AM',
+    durationLabel: '1h 30m daily',
+    progressLabel: 'Day 6 of 14',
+    cadenceLabel: 'Weekdays · Daily Habit',
+    completedDays: 6,
+    targetDays: 14,
+    note: 'Dedicated morning craft time before inbox noise starts—automatically shifting cleanly if an unexpected meeting appears.',
+  },
+] as const;
+
+export function sanitizeVisitorName(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9\s'-]/g, '').trim();
+  if (!cleaned) return '';
+  const firstToken = cleaned.split(/\s+/)[0] || '';
+  if (!firstToken) return '';
+  return firstToken.slice(0, 24);
+}
+
+export function buildPersonalizedTimelineTitle(visitorName: string): string {
+  const first = sanitizeVisitorName(visitorName);
+  return first ? `${first}’s Calm Day` : 'Your Calm Day';
+}
+
+export function buildPersonalizedCharlieNote(
+  visitorName: string,
+  scenario: PainScenario,
+  mode: 'chaos' | 'flow',
+  shiftMinutes: number
+): string {
+  const first = sanitizeVisitorName(visitorName);
+  const prefix = first ? `${first}, ` : '';
+  if (mode === 'chaos') {
+    return `${prefix}${scenario.charlieChaosNote.charAt(0).toLowerCase()}${scenario.charlieChaosNote.slice(1)}`;
+  }
+  if (shiftMinutes > 0) {
+    return first
+      ? `Life shifted by +${shiftMinutes}m, ${first}—flexible focus slid smoothly forward while your protected meals and sleep stayed locked.`
+      : `Life shifted by +${shiftMinutes}m—flexible focus slid smoothly forward while your protected meals and sleep stayed locked.`;
+  }
+  return first
+    ? `${first}, ${scenario.charlieCalmNote.charAt(0).toLowerCase()}${scenario.charlieCalmNote.slice(1)}`
+    : scenario.charlieCalmNote;
+}
+
+export type QuickActionModeId = 'timeline' | 'focus' | 'rhythms' | 'voice';
+
+export interface QuickActionModeConfig {
+  id: QuickActionModeId;
+  label: string;
+  query: string;
+  hint: string;
+}
+
+export const QUICK_ACTION_MODES: readonly QuickActionModeConfig[] = [
+  {
+    id: 'timeline',
+    label: 'Timeline',
+    query: '',
+    hint: 'Visual 24-hour flow for fuel, tasks, and craft habits.',
+  },
+  {
+    id: 'focus',
+    label: 'Focus Mode',
+    query: '?tab=today',
+    hint: 'Calm live countdown with 10-minute gentle start grace.',
+  },
+  {
+    id: 'rhythms',
+    label: 'Daily Rhythms',
+    query: '?tab=dashboard',
+    hint: 'Protected sleep, meals, and recurring habits on autopilot.',
+  },
+  {
+    id: 'voice',
+    label: 'Charlie Voice',
+    query: '?action=voice',
+    hint: 'Hands-free Live Voice planning with Charlie Blue.',
+  },
+] as const;
+
+export interface PersonaCardConfig {
+  slug: 'student' | 'side-business' | 'family' | 'founder';
+  title: string;
+  description: string;
+  bgClass: string;
+  textClass: string;
+}
+
+export const PERSONA_CARDS: readonly PersonaCardConfig[] = [
+  {
+    slug: 'student',
+    title: 'Student + Creative',
+    description: 'Study sessions, creative projects, and rehearsals without the overwhelm.',
+    bgClass: 'bg-[#5B4BE7]',
+    textClass: 'text-white',
+  },
+  {
+    slug: 'side-business',
+    title: 'Job + Side Business',
+    description: '9-to-5 deliverables met, side hustle hours protected, zero friction.',
+    bgClass: 'bg-[#151628]',
+    textClass: 'text-white',
+  },
+  {
+    slug: 'family',
+    title: 'Career + Family',
+    description: 'Work boundaries that hold, family time protected, true headspace.',
+    bgClass: 'bg-[#F5C443]',
+    textClass: 'text-[#151628]',
+  },
+  {
+    slug: 'founder',
+    title: 'Solo Founder',
+    description: 'Build, launch, and stay sane. Multiple priorities, one unified workflow.',
+    bgClass: 'bg-[#EAE6FF]',
+    textClass: 'text-[#151628]',
+  },
+] as const;
+
+export interface First60Step {
+  stepNumber: number;
+  title: string;
+  subtitle: string;
+  tone: 'indigo' | 'gold';
+}
+
+export const FIRST_60_STEPS: readonly First60Step[] = [
+  {
+    stepNumber: 1,
+    title: '1. Set Wake & Sleep',
+    subtitle: 'Establish daily boundaries',
+    tone: 'indigo',
+  },
+  {
+    stepNumber: 2,
+    title: '2. Protect Meals',
+    subtitle: 'Lock in time to recharge',
+    tone: 'indigo',
+  },
+  {
+    stepNumber: 3,
+    title: '3. Drop Priorities',
+    subtitle: 'Slot tasks around your day',
+    tone: 'gold',
+  },
+  {
+    stepNumber: 4,
+    title: '4. Execute Calmly',
+    subtitle: 'Focus without burnout',
+    tone: 'gold',
+  },
+] as const;
+
+export function buildAppLaunchQuery(options?: {
+  draft?: string;
+  persona?: string;
+  modeQuery?: string;
+}): string {
+  if (!options) return '';
+  const trimmedDraft = options.draft?.trim();
+  if (trimmedDraft) {
+    return `?draft=${encodeURIComponent(trimmedDraft)}`;
+  }
+  const trimmedPersona = options.persona?.trim();
+  if (trimmedPersona) {
+    return `?persona=${encodeURIComponent(trimmedPersona)}`;
+  }
+  return options.modeQuery?.trim() || '';
+}
+

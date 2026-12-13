@@ -89,6 +89,12 @@ import {
   loadDismissedAdaptiveRoutineIds,
   markAdaptiveRoutineHandled,
 } from '../../domain/adaptiveRhythm';
+import {
+  buildImmediateRhythmProposal,
+  loadRhythmObservations,
+  saveRhythmObservation,
+  type AdaptiveRhythmProposal,
+} from '../../domain/rhythmCheckIn';
 import { CharlieBlue } from '../CharlieBlue';
 import { TopographicContourOverlay } from '../artwork/TopographicHeroCanvas';
 import { TodayEmptyTimelineIllustration } from '../artwork/BrandIllustrations';
@@ -171,6 +177,8 @@ interface ScheduleViewProps {
   onUpdateRoutine?: (id: string, updates: Partial<Omit<RoutineSlot, 'id'>>) => Promise<void> | void;
   onDeleteRoutine?: (id: string) => Promise<void> | void;
   onOpenHabits?: () => void;
+  isGuest?: boolean;
+  onPromptSaveAccount?: () => void;
   canUndo?: boolean;
   canRedo?: boolean;
   undoLabel?: string | null;
@@ -392,6 +400,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onUpdateRoutine,
   onDeleteRoutine,
   onOpenHabits,
+  isGuest = false,
+  onPromptSaveAccount,
   canUndo = false,
   canRedo = false,
   undoLabel,
@@ -403,6 +413,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [inspectedEntry, setInspectedEntry] = useState<TimelineEntry | null>(null);
   const [celebratedEntryId, setCelebratedEntryId] = useState<string | null>(null);
   const [untimedHabitsExpanded, setUntimedHabitsExpanded] = useState(true);
+  const [guestBannerDismissed, setGuestBannerDismissed] = useState(false);
+  const [rhythmShiftProposal, setRhythmShiftProposal] = useState<AdaptiveRhythmProposal | null>(
+    null
+  );
   const [dayBoundsModal, setDayBoundsModal] = useState<{
     open: boolean;
     focus?: 'wake' | 'sleep';
@@ -714,21 +728,30 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     ? Math.max(0, Math.floor((currentEntry.endMs - nowMs) / 1000))
     : 0;
 
-  // Ordered queue of elapsed unconfirmed Focus Tasks today (anchors & lifestyle routines NEVER trigger missed guilt)
+  // Ordered queue of elapsed unconfirmed Focus Tasks AND daily meals/recharge routines today
+  // so Prioritize honestly asks "While you were away, did you catch this or at another time?"
   const pendingCheckInQueue = useMemo<CheckInQueueItem[]>(() => {
     if (selectedDateKey !== todayKey) return [];
-    const checkInEligible = entries.filter((e) => shouldTrackMissedOrCheckIn(e.itemType));
-    const fromEntries = buildPendingCheckInQueue(checkInEligible, nowMs).map<CheckInQueueItem>((e) => ({
-      id: e.id,
-      kind: e.kind === 'ANCHOR' || e.kind === 'HABIT' ? 'REPEAT' : e.kind,
-      title: e.title,
-      startMs: e.startMs,
-      endMs: e.endMs,
-      durationMinutes: e.durationMinutes,
-      blockId: e.blockId,
-      taskId: e.taskId,
-      routineKey: e.routineKey,
-    }));
+    const checkInEligible = entries.filter(
+      (e) =>
+        shouldTrackMissedOrCheckIn(e.itemType) ||
+        (e.itemType === 'routine' && e.kind === 'REPEAT' && Boolean(e.routineSlot))
+    );
+    const fromEntries = buildPendingCheckInQueue(checkInEligible, nowMs).map<CheckInQueueItem>(
+      (e) => ({
+        id: e.id,
+        kind: e.kind === 'ANCHOR' || e.kind === 'HABIT' ? 'REPEAT' : e.kind,
+        title: e.title,
+        startMs: e.startMs,
+        endMs: e.endMs,
+        durationMinutes: e.durationMinutes,
+        blockId: e.blockId,
+        taskId: e.taskId,
+        routineKey: e.routineKey,
+        routineId: e.routineSlot?.id,
+        isRecharge: e.itemType === 'routine',
+      })
+    );
     const seenBlockIds = new Set(fromEntries.map((i) => i.blockId).filter(Boolean));
     const eligibleElapsed = filterCheckInEligibleBlocks(elapsedUnconfirmed, taskMap, todayKey);
     for (const blk of eligibleElapsed) {
@@ -1289,7 +1312,42 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
       )}
 
-      {/* 4. Executive 1-Tap Daily Check-In Triage Strip */}
+      {/* Promise Land Quiet Guest Save Strip — lets users enjoy their live plan first, then save in 1 tap */}
+      {isGuest && !guestBannerDismissed && onPromptSaveAccount && (
+        <div
+          data-testid="guest-promise-land-banner"
+          className="rounded-2xl bg-[#FAF8FF] dark:bg-[#191C36] border border-[#E2DCFB] dark:border-[#313661] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        >
+          <div className="min-w-0">
+            <div className="text-xs font-extrabold text-[#1A1B2E] dark:text-white leading-snug">
+              Your calm day is live · Local preview
+            </div>
+            <p className="text-[11px] font-medium text-[#52546E] dark:text-[#A4ABC9] leading-snug mt-0.5">
+              Sign in free to back up your plan &amp; lock a Founding 50 lifetime Pro spot.
+            </p>
+          </div>
+          <div className="flex items-center justify-between sm:justify-end gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="guest-banner-save-btn"
+              onClick={onPromptSaveAccount}
+              className="min-h-[34px] px-3.5 rounded-xl bg-[#FBC94A] hover:bg-[#F5BE32] text-[#151628] border-b-2 border-[#D49D1F] text-xs font-extrabold whitespace-nowrap cursor-pointer transition"
+            >
+              Save Progress
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss save reminder"
+              onClick={() => setGuestBannerDismissed(true)}
+              className="w-7 h-7 rounded-lg text-[#767894] hover:text-[#1A1B2E] dark:hover:text-white flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Honest While-You-Were-Away Check-In Strip */}
       {selectedDateKey === todayKey && pendingCheckInQueue.length > 0 && (
         <ConversationalCheckInCard
           queue={pendingCheckInQueue}
@@ -1302,6 +1360,43 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               onCompleteEvent(item.id, item.title, item.durationMinutes);
             } else if (item.blockId) {
               onCheckInComplete(item.blockId);
+            }
+          }}
+          onConfirmDoneAtTime={(item, actualMinutes) => {
+            // 1. Mark the item done cleanly
+            if (item.blockId && item.taskId) {
+              onCompleteBlock(item.blockId, item.taskId);
+            } else if (item.routineKey) {
+              onCompleteRoutineSlot(item.routineKey);
+            } else if (item.kind === 'EVENT' && onCompleteEvent) {
+              onCompleteEvent(item.id, item.title, item.durationMinutes);
+            } else if (item.blockId) {
+              onCheckInComplete(item.blockId);
+            }
+
+            // 2. Record real rhythm observation & propose shifting daily rhythm if it moved >= 30m
+            const startDate = new Date(item.startMs);
+            const scheduledMinutes = startDate.getHours() * 60 + startDate.getMinutes();
+            const prior = loadRhythmObservations();
+            saveRhythmObservation({
+              id: `obs-${Date.now()}`,
+              itemTitle: item.title,
+              routineId: item.routineId,
+              isRecharge: Boolean(item.isRecharge),
+              scheduledMinutes,
+              actualMinutes,
+              dateKey: todayKey,
+              recordedAt: new Date().toISOString(),
+            });
+            const proposal = buildImmediateRhythmProposal({
+              itemTitle: item.title,
+              routineId: item.routineId,
+              scheduledMinutes,
+              actualMinutes,
+              priorObservations: prior,
+            });
+            if (proposal && item.routineId) {
+              setRhythmShiftProposal(proposal);
             }
           }}
           onQuickMove={(item, preset) => {
@@ -1343,6 +1438,56 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             }
           }}
         />
+      )}
+
+      {/* 1-Tap Adaptive Rhythm Shift Proposal after honest check-in */}
+      {rhythmShiftProposal && rhythmShiftProposal.routineId && onUpdateRoutine && (
+        <motion.section
+          data-testid="adaptive-rhythm-shift-card"
+          aria-label="Adaptive rhythm update suggestion"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="rounded-[20px] bg-white dark:bg-[#171929] border border-[#DED8FF] dark:border-[#2C2F48] px-4 py-3.5 shadow-2xs flex items-start gap-3"
+        >
+          <div className="shrink-0 mt-0.5">
+            <CharlieBlue size={38} mood="thinking" interactive={false} />
+          </div>
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="text-[11px] font-extrabold text-[#5B4BE7] dark:text-[#A9A2FF]">
+              Charlie Blue · Learning your real rhythm
+            </div>
+            <h3 className="text-xs sm:text-sm font-extrabold text-[#1A1B2E] dark:text-white leading-snug">
+              {rhythmShiftProposal.headline}
+            </h3>
+            <p className="text-[11.5px] text-[#52546E] dark:text-[#B9C0DA] leading-relaxed">
+              {rhythmShiftProposal.body}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                data-testid="adaptive-rhythm-apply-btn"
+                onClick={() => {
+                  triggerHaptic('success');
+                  playSfx('complete');
+                  void onUpdateRoutine(rhythmShiftProposal.routineId!, {
+                    startMinutes: rhythmShiftProposal.suggestedMinutes,
+                  });
+                  setRhythmShiftProposal(null);
+                }}
+                className="min-h-[34px] px-3.5 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-xs font-extrabold cursor-pointer transition whitespace-nowrap"
+              >
+                Update daily rhythm
+              </button>
+              <button
+                type="button"
+                onClick={() => setRhythmShiftProposal(null)}
+                className="min-h-[34px] px-3 rounded-xl bg-[#F4F3FB] dark:bg-[#23263B] text-[#52546E] dark:text-[#C5CBE3] text-xs font-bold cursor-pointer transition whitespace-nowrap"
+              >
+                Just today
+              </button>
+            </div>
+          </div>
+        </motion.section>
       )}
 
       {/* Adaptive Daily Routine Learning Card — never stacks on top of Check-In so Today's timeline stays above the fold */}
