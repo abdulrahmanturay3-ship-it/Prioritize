@@ -1811,10 +1811,11 @@ export async function updateRoutineInDb(
   updates: Partial<Omit<RoutineSlot, 'id'>>
 ): Promise<RoutineSlot | null> {
   try {
+    const { createdAt: _ignoredCreatedAt, ...safeUpdates } = updates;
     const [updated] = await db
       .update(routineTemplates)
       .set({
-        ...updates,
+        ...safeUpdates,
         updatedAt: new Date(),
       })
       .where(and(eq(routineTemplates.id, routineId), eq(routineTemplates.ownerUid, uid)))

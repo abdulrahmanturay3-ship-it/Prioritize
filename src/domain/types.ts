@@ -131,6 +131,7 @@ export interface RoutineSlot {
   isActive: boolean;
   sortOrder: number;
   prepSteps?: string[];
+  createdAt?: string;
 }
 
 export type PlanTier = 'FREE' | 'PRO';
@@ -164,6 +165,7 @@ export interface UserSettings {
   alarmVibrate?: boolean;
   warnBeforeMinutes?: number;
   hasCompletedOnboarding: boolean;
+  onboardingCompletedAt?: string;
   scheduleVersion: number;
   planTier?: PlanTier;
   subscriptionStatus?: SubscriptionStatus;
@@ -202,6 +204,7 @@ export interface Task {
   dueLocalDate: string | null;
   version: number;
   subtasks: Subtask[];
+  createdAt?: string;
 }
 
 export interface FixedEvent {
@@ -214,6 +217,7 @@ export interface FixedEvent {
   originIanaTz: string;
   localWallStart: string;
   isLocked: boolean;
+  createdAt?: string;
 }
 
 export interface ScheduleBlock {
@@ -226,6 +230,7 @@ export interface ScheduleBlock {
   status: BlockStatus;
   isLocked: boolean;
   scheduleVersion: number;
+  createdAt?: string;
 }
 
 export interface TimeInterval {

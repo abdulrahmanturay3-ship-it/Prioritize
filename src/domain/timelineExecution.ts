@@ -17,6 +17,7 @@ export interface TimeWindowEntry {
   isCompleted: boolean;
   isMissed?: boolean;
   blockId?: string;
+  createdAtMs?: number | null;
 }
 
 export const MISSED_CHECKIN_REASONS = [
@@ -85,20 +86,34 @@ export function selectActiveTimelineEntryId<T extends TimeWindowEntry>(
 
 /**
  * Collects all elapsed, unconfirmed items for today in chronological order
- * so the conversational check-in can ask "Did you do X?" ONLY after an item's
- * scheduled end time has actually passed — never before.
+ * so check-in asks "Did you finish X?" ONLY after an item's scheduled end time
+ * has actually passed WHILE the workspace & item were active — never retroactively
+ * for hours before onboarding completed or before the item was created.
  */
 export function buildPendingCheckInQueue<T extends TimeWindowEntry>(
   entries: readonly T[],
-  nowMs: number
+  nowMs: number,
+  options?: { activeSinceMs?: number | null }
 ): T[] {
+  const activeSinceMs =
+    typeof options?.activeSinceMs === 'number' && Number.isFinite(options.activeSinceMs)
+      ? options.activeSinceMs
+      : null;
+
   return entries
-    .filter(
-      (e) =>
-        e.endMs > e.startMs &&
-        nowMs >= e.endMs &&
-        getTimelineItemPhase(e, nowMs) === 'PAST_UNCONFIRMED'
-    )
+    .filter((e) => {
+      if (!(e.endMs > e.startMs) || nowMs < e.endMs) return false;
+      if (getTimelineItemPhase(e, nowMs) !== 'PAST_UNCONFIRMED') return false;
+      if (activeSinceMs !== null && e.endMs <= activeSinceMs) return false;
+      if (
+        typeof e.createdAtMs === 'number' &&
+        Number.isFinite(e.createdAtMs) &&
+        e.endMs <= e.createdAtMs
+      ) {
+        return false;
+      }
+      return true;
+    })
     .sort((a, b) => a.startMs - b.startMs);
 }
 

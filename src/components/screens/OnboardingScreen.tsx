@@ -22,6 +22,9 @@ import {
 } from 'lucide-react';
 import { BrandMark } from '../BrandMark';
 import { CharlieBlue, type CharlieMood } from '../CharlieBlue';
+import { WelcomeKineticStage } from '../onboarding/WelcomeKineticStage';
+import { ConversationalIdentityStep } from '../onboarding/ConversationalIdentityStep';
+import { ConversationalMindFlowStep } from '../onboarding/ConversationalMindFlowStep';
 import { OnboardingDesktopPreview } from './OnboardingDesktopPreview';
 import {
   OnboardingConfettiBurst,
@@ -40,7 +43,6 @@ import {
   updateAnchorStartTime,
 } from '../../domain/blueprint';
 import {
-  HEAVIEST_LOAD_OPTIONS,
   MAX_HEAVY_LOAD_PICKS,
   deriveOnboardingProfileFromLoads,
   formatMirrorEchoLine,
@@ -50,10 +52,17 @@ import {
   type TailoredStarterOption,
 } from '../../domain/onboardingPersonalization';
 import {
+  DAY_DERAILER_OPTIONS,
+  applyLifeFieldToDraft,
+  buildCharlieIdentityReply,
+  getFieldStarterOptions,
+  type DayDerailerId,
+  type LifeFieldId,
+} from '../../domain/onboardingPersona';
+import {
   ENERGY_RHYTHM_OPTIONS,
   ONBOARDING_STEPS,
   POPULAR_RECHARGE_PRESETS,
-  PSYCHOLOGY_STYLE_OPTIONS,
   RECHARGE_DURATION_OPTIONS,
   TASK_DURATION_OPTIONS,
   addOnboardingAnchor,
@@ -169,6 +178,10 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const [step, setStep] = useState<OnboardingStepId>('welcome');
   const [selectedLoads, setSelectedLoads] = useState<HeavyLoadId[]>([]);
   const [psychologyStyle, setPsychologyStyle] = useState<PsychologyStyleId>('gentle_pace');
+  const [lifeField, setLifeField] = useState<LifeFieldId | null>(null);
+  const [customLifeField, setCustomLifeField] = useState('');
+  const [derailerId, setDerailerId] = useState<DayDerailerId | null>(null);
+  const [customMindNote, setCustomMindNote] = useState('');
   const [editedAnchorIds, setEditedAnchorIds] = useState<Set<string>>(() => new Set());
   const [showCustomTimes, setShowCustomTimes] = useState(false);
   const [showSaveModal, setShowSaveModal] = useState(false);
@@ -268,10 +281,20 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     [selectedLoads, firstName]
   );
 
-  const tailoredStarters = useMemo(
-    () => getTailoredStarterOptions(selectedLoads).slice(0, 3),
-    [selectedLoads]
-  );
+  const tailoredStarters = useMemo(() => {
+    const fieldStarters = getFieldStarterOptions(lifeField);
+    const loadStarters = getTailoredStarterOptions(selectedLoads);
+    const merged: TailoredStarterOption[] = [];
+    const seen = new Set<string>();
+    for (const item of [...fieldStarters, ...loadStarters]) {
+      const key = item.title.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+      if (merged.length >= 3) break;
+    }
+    return merged;
+  }, [lifeField, selectedLoads]);
 
   const rhythmMetrics = useMemo(
     () => computeSleepAndWakeMetrics(draft.wakeMinutes, draft.sleepMinutes),
@@ -597,11 +620,11 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     step === 'welcome'
       ? "Hi, I'm Charlie Blue. Let's turn mental noise into one calm visual day."
       : step === 'identity'
-        ? "Welcome to our Founding 50! I'm Charlie Blue — what's your name, and how does your mind flow best?"
+        ? buildCharlieIdentityReply(firstName, lifeField, customLifeField)
         : step === 'mirror'
           ? firstName
-            ? `Nice to meet you, ${firstName}! What's making your days feel heaviest right now?`
-            : "Hey! I'm Charlie Blue. What's making your days feel heaviest right now?"
+            ? `${firstName}, how does your mind win a busy day, and what pulls your focus most?`
+            : 'How does your mind win a busy day, and what pulls your focus most?'
           : step === 'rhythm'
             ? `${mirrorEchoLine} When are you most active?`
             : step === 'boundaries'
@@ -631,116 +654,20 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
 
   if (step === 'welcome') {
     return (
-      <div
-        data-testid="onboarding-screen"
-        className="relative h-[100dvh] w-full bg-[linear-gradient(155deg,#4837DC_0%,#5B4BE7_48%,#6F5BF5_100%)] text-white flex flex-col overflow-hidden selection:bg-white/20"
-      >
-        {/* Subtle Luminous Ambient Glow & Calm Orbital Arcs (Pure GPU-safe decorative backdrop) */}
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div className="absolute top-[22%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-[540px] h-[540px] rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.2)_0%,rgba(251,201,74,0.12)_38%,transparent_72%)]" />
-          <svg
-            viewBox="0 0 800 800"
-            fill="none"
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[780px] h-[780px] opacity-25"
-          >
-            <circle cx="400" cy="340" r="210" stroke="#FFFFFF" strokeWidth="1.2" strokeDasharray="4 8" />
-            <circle cx="400" cy="340" r="300" stroke="#FBC94A" strokeWidth="1" strokeOpacity="0.55" />
-          </svg>
-        </div>
-
-        {/* Minimal Safe-Area Top Controls (Only when theme toggle or replay close is available — zero progress bar) */}
-        <header className="relative z-10 w-full max-w-2xl mx-auto px-5 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-2 flex items-center justify-end gap-2 shrink-0 min-h-[56px]">
-          {onToggleTheme && (
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={
-                resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to Obsidian dark theme'
-              }
-              className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBC94A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#5B4BE7]"
-            >
-              {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-          )}
-          {onCancelReplay && (
-            <button
-              type="button"
-              onClick={onCancelReplay}
-              className="min-h-[44px] sm:min-h-[38px] px-3.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-xs font-bold text-white transition cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBC94A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#5B4BE7]"
-            >
-              Close
-            </button>
-          )}
-        </header>
-
-        {/* Centered Iconic Logo + Keywords + Bottom CTA */}
-        <main className="relative z-10 flex-1 min-h-0 w-full max-w-md mx-auto px-6 flex flex-col justify-between">
-          <motion.section
-            key="step-welcome"
-            data-testid="onboarding-step-welcome"
-            aria-labelledby="onboarding-home-title"
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.28, ease: EASE_PREMIUM }}
-            className="flex-1 min-h-0 flex flex-col justify-between"
-          >
-            {/* Center Brand Focal Point */}
-            <div className="flex-1 flex flex-col items-center justify-center text-center gap-6 py-4">
-              <div className="w-24 h-24 sm:w-[104px] sm:h-[104px] rounded-[30px] bg-white/14 border border-white/25 shadow-[0_24px_56px_rgba(21,22,40,0.28)] flex items-center justify-center">
-                <BrandMark size={64} animated />
-              </div>
-
-              <div className="space-y-3">
-                <h1
-                  id="onboarding-home-title"
-                  data-testid="onboarding-home-title"
-                  className="font-['Plus_Jakarta_Sans'] text-4xl sm:text-[46px] font-extrabold tracking-[-0.03em] text-white leading-none"
-                >
-                  Prioritize
-                </h1>
-                <p className="text-base sm:text-lg font-semibold text-white/95 max-w-[26ch] mx-auto leading-snug [text-wrap:balance]">
-                  Turn overloaded days into calm action.
-                </p>
-                <p className="text-xs sm:text-[13px] font-semibold tracking-wide text-[#E5E1FF]">
-                  Calm timeline · Protected meals · Charlie Blue
-                </p>
-              </div>
-            </div>
-
-            {/* Pinned Bottom Action Zone */}
-            <div className="shrink-0 pt-3 pb-[max(2rem,env(safe-area-inset-bottom))] sm:pb-10 space-y-3">
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.98 }}
-                onClick={handleStepForward}
-                data-testid="onboarding-get-started-btn"
-                className="w-full min-h-[56px] px-6 rounded-2xl bg-[#FBC94A] hover:bg-[#F5BE32] text-[#151628] text-base font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_14px_34px_rgba(21,22,40,0.24)] border-b-[3px] border-[#D9A31E] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#5B4BE7]"
-              >
-                <span>Start Now</span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </motion.button>
-
-              {!isSignedIn && (
-                <button
-                  type="button"
-                  data-testid="onboarding-existing-signin-btn"
-                  onClick={() => {
-                    if (onOpenExistingSignIn) {
-                      onOpenExistingSignIn();
-                    } else {
-                      void onSignInExisting();
-                    }
-                  }}
-                  className="w-full min-h-[44px] rounded-xl text-xs sm:text-[13px] font-bold text-white/95 hover:text-white hover:bg-white/12 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBC94A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#5B4BE7]"
-                >
-                  Already have an account? Sign in
-                </button>
-              )}
-            </div>
-          </motion.section>
-        </main>
-      </div>
+      <WelcomeKineticStage
+        isSignedIn={isSignedIn}
+        resolvedTheme={resolvedTheme}
+        onToggleTheme={onToggleTheme}
+        onCancelReplay={onCancelReplay}
+        onStart={handleStepForward}
+        onSignIn={() => {
+          if (onOpenExistingSignIn) {
+            onOpenExistingSignIn();
+          } else {
+            void onSignInExisting();
+          }
+        }}
+      />
     );
   }
 
@@ -790,20 +717,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           </motion.div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {onToggleTheme && (
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={
-                resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to Obsidian dark theme'
-              }
-              className="w-10 h-10 rounded-xl bg-[#F4F3FC] lg:bg-white dark:bg-[#191B33] border border-[#E6E2F8] dark:border-[#2C2F54] text-[#4332C8] dark:text-[#FBC94A] flex items-center justify-center transition cursor-pointer"
-            >
-              {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-          )}
-          {onCancelReplay && (
+        {onCancelReplay && (
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={onCancelReplay}
@@ -811,237 +726,72 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             >
               Close
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </header>
 
       {/* Main Flex Stage — Centered One-Thing-At-A-Time Content + Pinned Bottom CTA */}
       <main className="flex-1 min-h-0 w-full max-w-[1160px] mx-auto px-5 sm:px-6 flex flex-col lg:grid lg:grid-cols-12 lg:gap-10 lg:items-center overflow-hidden">
-        <div className="flex-1 min-h-0 flex flex-col lg:col-span-7 w-full max-w-[520px] mx-auto lg:mx-0 lg:h-[640px] lg:rounded-[30px] lg:bg-white lg:dark:bg-[#161830] lg:border lg:border-[#E6E2F8] lg:dark:border-[#292C50] lg:px-8 lg:pt-7 lg:pb-6 lg:shadow-[0_18px_48px_rgba(79,64,232,0.08)]">
+        <div className="flex-1 min-h-0 flex flex-col lg:col-span-7 w-full max-w-[540px] mx-auto lg:mx-0 lg:h-[min(740px,calc(100dvh-104px))] lg:rounded-[30px] lg:bg-white lg:dark:bg-[#161830] lg:border lg:border-[#E6E2F8] lg:dark:border-[#292C50] lg:px-7 lg:pt-6 lg:pb-5 lg:shadow-[0_18px_48px_rgba(79,64,232,0.08)]">
           <AnimatePresence mode="wait" initial={false}>
             {step === 'identity' ? (
-              /* STEP 1: FOUNDING 50 WELCOME + PERSONALIZED NAME + PSYCHOLOGICAL MIND-STYLE QUESTION */
-              <motion.section
-                key="step-identity"
-                data-testid="onboarding-step-identity"
-                initial={{ opacity: 0, x: 18 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -18 }}
-                transition={{ duration: 0.2, ease: EASE_PREMIUM }}
-                className="flex-1 min-h-0 flex flex-col"
-              >
-                <div className="flex-1 min-h-0 overflow-y-auto py-3 sm:py-4 flex flex-col justify-center gap-4">
-                  {/* Founding Cohort (First 50) Welcome Banner */}
-                  <div
-                    data-testid="onboarding-founding-banner"
-                    className="rounded-2xl bg-[#FFF6DA] dark:bg-[#2A2312] border border-[#F3D88B] dark:border-[#5C4716] px-4 py-2.5 flex items-center justify-between gap-2.5"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-extrabold tracking-[0.07em] uppercase text-[#7A4A0B] dark:text-[#FBC94A]">
-                        Prioritize Beta · Founding Cohort (First 50)
-                      </div>
-                      <p className="text-xs font-semibold text-[#5C3A08] dark:text-[#F5DFA0] mt-0.5 leading-snug">
-                        Free lifetime Pro unlocked for our first 50 early testers.
-                      </p>
-                    </div>
-                    <Sparkles className="w-4 h-4 text-[#B86E14] dark:text-[#FBC94A] shrink-0" aria-hidden="true" />
-                  </div>
-
-                  <CharlieGuideHeader
-                    mood="greeting"
-                    message={stepGuideNote}
-                    testId="onboarding-charlie-bubble"
-                  />
-
-                  <div className="space-y-2">
-                    <label
-                      htmlFor="onboarding-name-input"
-                      className="block text-xs font-extrabold text-[#52546E] dark:text-[#A4A8C7] px-0.5"
-                    >
-                      What should Charlie Blue call you?
-                    </label>
-                    <input
-                      id="onboarding-name-input"
-                      data-testid="onboarding-name-input"
-                      type="text"
-                      autoComplete="given-name"
-                      value={draft.displayName}
-                      onChange={(e) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          displayName: e.target.value.slice(0, 60),
-                        }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleStepForward();
-                        }
-                      }}
-                      placeholder="Enter your first name..."
-                      className="w-full min-h-[50px] rounded-2xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E4E0F7] dark:border-[#2E3258] focus:border-[#5B4BE7] px-4 text-base font-extrabold text-[#1A1B2E] dark:text-white placeholder:text-[#8E90AA] outline-none transition"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="text-xs font-extrabold text-[#52546E] dark:text-[#A4A8C7] px-0.5">
-                      How does your mind handle a busy day best?
-                    </div>
-                    <div
-                      role="radiogroup"
-                      aria-label="How does your mind handle a busy day best"
-                      className="space-y-2"
-                    >
-                      {PSYCHOLOGY_STYLE_OPTIONS.map((opt) => {
-                        const active = psychologyStyle === opt.id;
-                        return (
-                          <motion.button
-                            key={opt.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            whileTap={{ scale: 0.98 }}
-                            transition={SPRING_SNAPPY}
-                            data-testid={`onboarding-psych-${opt.id}`}
-                            onClick={() => {
-                              triggerHaptic('select');
-                              playSfx('click');
-                              setPsychologyStyle(opt.id);
-                              setDraft((prev) => applyPsychologyStyleToDraft(prev, opt.id));
-                            }}
-                            className={`w-full px-4 py-3 rounded-2xl border text-left flex items-center justify-between gap-3 transition-[background-color,border-color,box-shadow] duration-75 cursor-pointer ${
-                              active
-                                ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white shadow-[0_8px_20px_rgba(91,75,231,0.22)]'
-                                : 'bg-[#F8F7FE] dark:bg-[#191C34] border-[#E8E5F8] dark:border-[#2B2F52] text-[#1A1B2E] dark:text-[#F4F5FF] hover:border-[#5B4BE7]'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="text-[13.5px] font-extrabold leading-tight">
-                                {opt.label}
-                              </div>
-                              <div
-                                className={`text-[11.5px] font-medium mt-0.5 leading-snug ${
-                                  active ? 'text-white/85' : 'text-[#646683] dark:text-[#9CA0C4]'
-                                }`}
-                              >
-                                {opt.description}
-                              </div>
-                            </div>
-                            <span
-                              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
-                                active
-                                  ? 'bg-white/22 text-white'
-                                  : 'bg-[#ECEAFE] dark:bg-[#272B4E] text-transparent'
-                              }`}
-                            >
-                              <Check className="w-3 h-3" strokeWidth={3} />
-                            </span>
-                          </motion.button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Pinned Bottom Thumb-Zone CTA */}
-                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.98 }}
-                    onClick={handleStepForward}
-                    data-testid="onboarding-continue-btn"
-                    className="w-full min-h-[52px] px-6 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(91,75,231,0.24)] transition cursor-pointer"
-                  >
-                    <span>{firstName ? `Continue as ${firstName}` : 'Continue'}</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </motion.button>
-                </div>
-              </motion.section>
+              <ConversationalIdentityStep
+                displayName={draft.displayName}
+                firstName={firstName}
+                lifeField={lifeField}
+                customLifeField={customLifeField}
+                onChangeName={(name) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    displayName: name,
+                  }))
+                }
+                onSelectLifeField={(field) => {
+                  setLifeField(field);
+                  setDraft((prev) =>
+                    applyLifeFieldToDraft(prev, field, customLifeField, customMindNote)
+                  );
+                }}
+                onChangeCustomLifeField={(value) => {
+                  setCustomLifeField(value);
+                  setDraft((prev) =>
+                    applyLifeFieldToDraft(prev, 'custom', value, customMindNote)
+                  );
+                }}
+                onContinue={handleStepForward}
+              />
             ) : step === 'mirror' ? (
-              /* STEP 2: WHAT FEELS HEAVIEST RIGHT NOW */
-              <motion.section
-                key="step-mirror"
-                data-testid="onboarding-step-mirror"
-                initial={{ opacity: 0, x: 18 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -18 }}
-                transition={{ duration: 0.2, ease: EASE_PREMIUM }}
-                className="flex-1 min-h-0 flex flex-col"
-              >
-                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-6">
-                  <CharlieGuideHeader
-                    mood="greeting"
-                    message={stepGuideNote}
-                    testId="onboarding-charlie-bubble"
-                  />
-
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between text-xs font-bold text-[#6E708D] dark:text-[#9CA0C4] px-0.5">
-                      <span>Pick 1–2</span>
-                      <span className="tabular-nums text-[#5B4BE7] dark:text-[#FBC94A]">
-                        {selectedLoads.length} of {MAX_HEAVY_LOAD_PICKS}
-                      </span>
-                    </div>
-
-                    <div
-                      role="group"
-                      aria-label="What is making your days feel heaviest right now"
-                      className="grid grid-cols-2 gap-2.5"
-                    >
-                      {HEAVIEST_LOAD_OPTIONS.map((option) => {
-                        const active = selectedLoads.includes(option.id);
-                        return (
-                          <motion.button
-                            key={option.id}
-                            type="button"
-                            aria-pressed={active}
-                            whileTap={{ scale: 0.97 }}
-                            transition={SPRING_SNAPPY}
-                            onClick={() => handleToggleLoad(option.id)}
-                            data-testid={`onboarding-load-${option.id}`}
-                            className={`min-h-[60px] px-3.5 py-3 rounded-2xl border text-left flex items-center justify-between gap-2 transition cursor-pointer ${
-                              active
-                                ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white shadow-[0_8px_20px_rgba(91,75,231,0.22)]'
-                                : 'bg-[#F8F7FE] dark:bg-[#191C34] border-[#E8E5F8] dark:border-[#2B2F52] text-[#1A1B2E] dark:text-[#F4F5FF] hover:border-[#5B4BE7]'
-                            }`}
-                          >
-                            <span className="text-[13px] sm:text-sm font-extrabold leading-snug">
-                              {option.label}
-                            </span>
-                            <span
-                              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition ${
-                                active
-                                  ? 'bg-white/22 text-white'
-                                  : 'bg-[#ECEAFE] dark:bg-[#272B4E] text-[#4332C8] dark:text-[#B5ACFF]'
-                              }`}
-                            >
-                              {active ? (
-                                <Check className="w-3 h-3" strokeWidth={3} />
-                              ) : (
-                                <Plus className="w-3 h-3" />
-                              )}
-                            </span>
-                          </motion.button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Pinned Bottom Thumb-Zone CTA */}
-                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.98 }}
-                    onClick={handleStepForward}
-                    data-testid="onboarding-continue-btn"
-                    className="w-full min-h-[52px] px-6 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(91,75,231,0.24)] transition cursor-pointer"
-                  >
-                    <span>Continue</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </motion.button>
-                </div>
-              </motion.section>
+              <ConversationalMindFlowStep
+                firstName={firstName}
+                lifeField={lifeField}
+                customLifeField={customLifeField}
+                psychologyStyle={psychologyStyle}
+                derailerId={derailerId}
+                selectedLoads={selectedLoads}
+                customMindNote={customMindNote}
+                onSelectPsychologyStyle={(styleId) => {
+                  setPsychologyStyle(styleId);
+                  setDraft((prev) => applyPsychologyStyleToDraft(prev, styleId));
+                }}
+                onSelectDerailer={(nextDerailer) => {
+                  setDerailerId(nextDerailer);
+                  const found = DAY_DERAILER_OPTIONS.find((d) => d.id === nextDerailer);
+                  if (found) {
+                    setDraft((prev) => ({
+                      ...prev,
+                      bufferMinutes: found.recommendedBufferMinutes,
+                    }));
+                  }
+                }}
+                onToggleLoad={handleToggleLoad}
+                onChangeCustomMindNote={(note) => {
+                  setCustomMindNote(note);
+                  setDraft((prev) =>
+                    applyLifeFieldToDraft(prev, lifeField, customLifeField, note)
+                  );
+                }}
+                onContinue={handleStepForward}
+              />
             ) : step === 'rhythm' ? (
               /* STEP 2 OF 5: WHEN ARE YOU MOST ACTIVE? (3 simple choices + optional exact times) */
               <motion.section

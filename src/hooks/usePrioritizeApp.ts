@@ -3064,6 +3064,7 @@ export function usePrioritizeApp() {
 
     if (previewMode || !firebaseUser) {
       const taskId = makeUuid();
+      const createdAtIso = new Date().toISOString();
       const newTask = {
         id: taskId,
         projectId: payload.projectId,
@@ -3086,6 +3087,7 @@ export function usePrioritizeApp() {
           isCompleted: false,
           sortOrder: idx,
         })),
+        createdAt: createdAtIso,
       };
 
       if (typeof payload.alertEnabled === 'boolean') {
@@ -3131,6 +3133,7 @@ export function usePrioritizeApp() {
             status: 'SCHEDULED',
             isLocked: false,
             scheduleVersion: workspace.user.scheduleVersion,
+            createdAt: createdAtIso,
           });
         } else {
           const targetDayStart = dateKeyToDayStartMs(targetDateKey);
@@ -3159,7 +3162,10 @@ export function usePrioritizeApp() {
             tasksToSchedule: [newTask],
           });
           if (edf.placedBlocks.length > 0) {
-            nextBlocks = [...nextBlocks, ...edf.placedBlocks];
+            nextBlocks = [
+              ...nextBlocks,
+              ...edf.placedBlocks.map((b) => ({ ...b, createdAt: createdAtIso })),
+            ];
           } else {
             newTask.status = 'INBOX';
             toast.warning('Saved to Inbox because that day has no open slot outside your daily routines.');
@@ -3207,6 +3213,9 @@ export function usePrioritizeApp() {
               ? `Task scheduled for ${dayLabel}`
               : 'Task added to Inbox'
         );
+      }
+      if (targetDateKey > todayKey) {
+        openContextualAuth('schedule_future');
       }
       return;
     }
@@ -3295,6 +3304,7 @@ export function usePrioritizeApp() {
         originIanaTz,
         localWallStart: payload.startTime,
         isLocked: true,
+        createdAt: new Date().toISOString(),
       };
       const beforeSnap = captureUndoSnapshot(workspace);
       const nextEvents = [...workspace.events, newEvent].sort(
@@ -3377,16 +3387,23 @@ export function usePrioritizeApp() {
         }
         return;
       }
+      const blockCreatedAt = new Date().toISOString();
       setWorkspace({
         ...workspace,
         tasks: workspace.tasks.map((t) =>
           t.id === taskId ? { ...t, status: 'SCHEDULED', dueLocalDate: targetDateKey } : t
         ),
-        blocks: [...workspace.blocks, ...edf.placedBlocks],
+        blocks: [
+          ...workspace.blocks,
+          ...edf.placedBlocks.map((b) => ({ ...b, createdAt: blockCreatedAt })),
+        ],
       });
       toast.success(
         `Scheduled "${task.title}" at ${formatTimeShort(edf.placedBlocks[0].startAt)}`
       );
+      if (targetDateKey > todayKey) {
+        openContextualAuth('schedule_future');
+      }
       return;
     }
 

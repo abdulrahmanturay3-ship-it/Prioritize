@@ -420,3 +420,30 @@ test('computeOnboardingPreviewTimeline anchors Step 5 preview to real nowMs inst
   assert.equal(taskItem.isTomorrow, false);
 });
 
+test('late-night onboarding past sleep window stamps onboardingCompletedAt and places first task cleanly on Tomorrow morning', () => {
+  const tz = 'UTC';
+  const dayStart = zonedDateKeyToDayStartMs('2026-12-13', tz);
+  const now1055pm = dayStart + (22 * 60 + 55) * 60_000; // 10:55 PM — past 10:30 PM sleep!
+
+  const draft = createInitialOnboardingDraft(tz);
+  draft.wakeMinutes = 450; // 7:30 AM
+  draft.sleepMinutes = 22 * 60 + 30; // 10:30 PM
+  draft.workStartMinutes = 540; // 9:00 AM
+  draft.workEndMinutes = 1080; // 6:00 PM
+  draft.anchors = buildHumanBoundaryAnchors(draft.wakeMinutes, draft.sleepMinutes);
+  draft.tasks = [
+    { id: 't-launch', title: 'Ship Q2 Launch Page', estimateMinutes: 60, priority: 'HIGH' },
+  ];
+
+  const result = buildDayBlueprintFromOnboarding(draft, now1055pm, undefined, {
+    useUserTimezone: true,
+  });
+
+  assert.equal(result.workspace.user.onboardingCompletedAt, new Date(now1055pm).toISOString());
+  assert.equal(result.workspace.blocks.length, 1, 'Starter task should roll cleanly onto Tomorrow morning');
+  assert.equal(result.workspace.tasks[0].status, 'SCHEDULED');
+  const startMs = new Date(result.workspace.blocks[0].startAt).getTime();
+  assert.ok(startMs > now1055pm, 'Rolled task must start tomorrow morning after nowMs');
+});
+
+

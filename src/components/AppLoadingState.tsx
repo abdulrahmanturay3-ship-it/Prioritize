@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, Check, LogOut, RefreshCw, Smartphone, Sparkles } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AlertTriangle, Check, Clock, LogOut, RefreshCw, Smartphone } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { getLoadingJourneySnapshot } from '../domain/loadingJourney';
 import { EASE_PREMIUM, SPRING_SNAPPY } from '../lib/microInteractions';
@@ -14,10 +14,57 @@ interface AppLoadingStateProps {
 }
 
 /**
+ * Lightweight inline animated task-timeline illustration for fast loading states.
+ * Zero external image requests so it renders instantly even on slow 2G/3G networks.
+ */
+const AnimatedTimelineLoaderGraphic: React.FC<{ reduced: boolean }> = ({ reduced }) => (
+  <div
+    aria-hidden="true"
+    className="relative w-full h-[116px] rounded-2xl bg-[linear-gradient(145deg,#F3F0FF_0%,#FAF9FF_55%,#FFF7E0_100%)] dark:bg-[linear-gradient(145deg,#1D203B_0%,#181A31_60%,#28231A_100%)] border border-[#E5E0FB] dark:border-[#2C3057] overflow-hidden px-4 py-3 flex items-center justify-center"
+  >
+    {/* Subtle vertical timeline rail */}
+    <div className="absolute left-7 top-3 bottom-3 w-[2px] rounded-full bg-linear-to-b from-[#5B4BE7] via-[#988BFF] to-[#FBC94A]/60" />
+
+    <div className="w-full pl-6 space-y-2">
+      {/* Row 1: Animated Active Focus Card */}
+      <motion.div
+        animate={reduced ? undefined : { x: [0, 4, 0], opacity: [0.92, 1, 0.92] }}
+        transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+        className="flex items-center justify-between gap-2 rounded-xl bg-[#5B4BE7] text-white px-3 py-2 shadow-[0_8px_18px_rgba(91,75,231,0.22)]"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-4 h-4 rounded-full bg-[#FBC94A] text-[#151628] flex items-center justify-center shrink-0">
+            <Check className="w-2.5 h-2.5" strokeWidth={3} />
+          </span>
+          <span className="text-[11px] font-extrabold truncate">Morning Focus</span>
+        </div>
+        <span className="text-[10px] font-bold text-[#FFE484] tabular-nums shrink-0">9:00 AM</span>
+      </motion.div>
+
+      {/* Row 2: Animated Floating Recharge Card */}
+      <motion.div
+        animate={reduced ? undefined : { x: [0, -3, 0], opacity: [0.85, 1, 0.85] }}
+        transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut', delay: 0.35 }}
+        className="flex items-center justify-between gap-2 rounded-xl bg-white dark:bg-[#232645] border border-[#E6E2FA] dark:border-[#343866] px-3 py-1.5"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Clock className="w-3.5 h-3.5 text-[#5B4BE7] dark:text-[#B5ACFF] shrink-0" />
+          <span className="text-[11px] font-bold text-[#1A1B2E] dark:text-white truncate">
+            Protected Recharge
+          </span>
+        </div>
+        <span className="text-[10px] font-bold text-[#646683] dark:text-[#A4A8C7] tabular-nums shrink-0">
+          12:30 PM
+        </span>
+      </motion.div>
+    </div>
+  </div>
+);
+
+/**
  * Branded progressive loading journey & resilient recovery shell.
- * Replaces silent waits with clear, reassuring milestones ("Starting Prioritize...",
- * "Getting vital data...", "Scanning habits...", "Almost ready...") and a smooth
- * growing purple bar so users always know the app is actively working for them.
+ * Renders an instant, zero-network animated task-manager scene so slow connections
+ * feel calm and purposeful from the first frame.
  */
 export const AppLoadingState: React.FC<AppLoadingStateProps> = ({
   mode,
@@ -26,6 +73,7 @@ export const AppLoadingState: React.FC<AppLoadingStateProps> = ({
   onContinueLocally,
   onSignOut,
 }) => {
+  const prefersReduced = Boolean(useReducedMotion());
   const [elapsedMs, setElapsedMs] = useState(0);
 
   useEffect(() => {
@@ -113,17 +161,17 @@ export const AppLoadingState: React.FC<AppLoadingStateProps> = ({
       <motion.div
         initial={{ opacity: 0, y: 10, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.28, ease: EASE_PREMIUM }}
-        className="w-full max-w-sm rounded-[28px] bg-white dark:bg-[#17192D] border border-[#E8E6F5] dark:border-[#2B2E4E] p-6 shadow-[0_14px_40px_-14px_rgba(91,75,231,0.16)] space-y-5"
+        transition={{ duration: 0.24, ease: EASE_PREMIUM }}
+        className="w-full max-w-sm rounded-[28px] bg-white dark:bg-[#17192D] border border-[#E8E6F5] dark:border-[#2B2E4E] p-6 shadow-[0_14px_40px_-14px_rgba(91,75,231,0.16)] space-y-4"
       >
         {/* Brand Header */}
         <div className="flex items-center gap-3.5">
           <motion.div
-            animate={{ scale: [1, 1.05, 1] }}
+            animate={prefersReduced ? undefined : { scale: [1, 1.05, 1] }}
             transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-            className="w-12 h-12 rounded-2xl bg-[#F4F2FF] dark:bg-[#232645] border border-[#E4DFFA] dark:border-[#343866] flex items-center justify-center shrink-0"
+            className="w-11 h-11 rounded-2xl bg-[#F4F2FF] dark:bg-[#232645] border border-[#E4DFFA] dark:border-[#343866] flex items-center justify-center shrink-0"
           >
-            <BrandMark size={32} />
+            <BrandMark size={28} />
           </motion.div>
           <div className="min-w-0 flex-1">
             <div className="text-[15px] font-extrabold tracking-tight text-[#1A1B2E] dark:text-white">
@@ -136,7 +184,7 @@ export const AppLoadingState: React.FC<AppLoadingStateProps> = ({
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.2, ease: EASE_PREMIUM }}
+                transition={{ duration: 0.18, ease: EASE_PREMIUM }}
                 className="text-xs font-extrabold text-[#5B4BE7] dark:text-[#B5ACFF] mt-0.5"
               >
                 {journey.activeStep.label}
@@ -145,74 +193,23 @@ export const AppLoadingState: React.FC<AppLoadingStateProps> = ({
           </div>
         </div>
 
-        {/* Thick Smooth Growing Purple Progress Bar (no step numbers) */}
+        {/* Live Animated Task-Manager Scene */}
+        <AnimatedTimelineLoaderGraphic reduced={prefersReduced} />
+
+        {/* Smooth Growing Purple Progress Bar */}
         <div className="space-y-2">
           <div className="relative h-2.5 w-full rounded-full bg-[#ECE9FF] dark:bg-[#25284A] overflow-hidden">
             <motion.div
               data-testid="loading-journey-bar"
               className="h-full rounded-full bg-linear-to-r from-[#5B4BE7] via-[#7463F5] to-[#988BFF]"
-              initial={{ width: '14%' }}
+              initial={{ width: '16%' }}
               animate={{ width: `${journey.progressPercent}%` }}
-              transition={{ duration: 0.45, ease: EASE_PREMIUM }}
+              transition={{ duration: 0.4, ease: EASE_PREMIUM }}
             />
           </div>
-          <AnimatePresence mode="wait">
-            <motion.p
-              key={`detail-${journey.activeStep.id}`}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              className="text-[11.5px] font-medium text-[#646683] dark:text-[#9CA0C4]"
-            >
-              {journey.activeStep.detail}
-            </motion.p>
-          </AnimatePresence>
-        </div>
-
-        {/* Visual Milestone Trail */}
-        <div className="space-y-2 pt-1 border-t border-[#F0EEFA] dark:border-[#26294A]">
-          {journey.steps.map((step, idx) => {
-            const done = idx < journey.activeIndex;
-            const current = idx === journey.activeIndex;
-            return (
-              <div
-                key={step.id}
-                className={`flex items-center gap-2.5 text-xs transition-opacity duration-200 ${
-                  done || current ? 'opacity-100' : 'opacity-40'
-                }`}
-              >
-                <span
-                  className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                    done
-                      ? 'bg-[#1E7A4F] text-white'
-                      : current
-                        ? 'bg-[#ECE9FF] dark:bg-[#2B2F5A] text-[#5B4BE7] dark:text-[#B5ACFF]'
-                        : 'bg-[#F3F2FA] dark:bg-[#222542] text-[#A1A3BC]'
-                  }`}
-                >
-                  {done ? (
-                    <Check className="w-3 h-3" strokeWidth={3} />
-                  ) : current ? (
-                    <Sparkles className="w-3 h-3 animate-pulse" />
-                  ) : (
-                    <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                  )}
-                </span>
-                <span
-                  className={`truncate ${
-                    done
-                      ? 'font-bold text-[#1E7A4F] dark:text-[#7CE0B0]'
-                      : current
-                        ? 'font-extrabold text-[#1A1B2E] dark:text-white'
-                        : 'font-semibold text-[#7A7C99]'
-                  }`}
-                >
-                  {step.label.replace(/\.\.\.$/, '')}
-                </span>
-              </div>
-            );
-          })}
+          <p className="text-[11.5px] font-medium text-[#646683] dark:text-[#9CA0C4]">
+            {journey.activeStep.detail}
+          </p>
         </div>
 
         {/* Calm Reassurance if Connection is Slow */}

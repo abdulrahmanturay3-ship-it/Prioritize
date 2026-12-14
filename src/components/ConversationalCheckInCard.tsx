@@ -8,6 +8,7 @@ import {
   Clock,
   FastForward,
   MessageSquarePlus,
+  Pencil,
   RotateCcw,
   X,
 } from 'lucide-react';
@@ -32,6 +33,11 @@ export interface CheckInQueueItem {
   isRecharge?: boolean;
 }
 
+export interface CheckInEditUpdates {
+  title: string;
+  startMinutes: number;
+}
+
 interface ConversationalCheckInCardProps {
   queue: CheckInQueueItem[];
   onConfirmDone: (item: CheckInQueueItem) => void;
@@ -44,17 +50,17 @@ interface ConversationalCheckInCardProps {
   ) => void;
   onQuickMove?: (item: CheckInQueueItem, preset: QuickMovePreset) => void;
   onEditEvent?: (eventId: string) => void;
+  onEditItem?: (item: CheckInQueueItem, updates: CheckInEditUpdates) => Promise<void> | void;
+  onOpenFullEditor?: (item: CheckInQueueItem) => void;
 }
 
-type InlineDrawer = 'NONE' | 'MOVE' | 'WHY' | 'ACTUAL_TIME';
+type InlineDrawer = 'NONE' | 'MOVE' | 'WHY' | 'ACTUAL_TIME' | 'EDIT';
 
-/**
- * Executive Daily Check-In Triage Strip (benchmarked against Sunsama / Akiflow / Structured):
- * - Action-first 1-tap disposition: Done · Move · Skip (never forces a post-mortem quiz first)
- * - Instant 1-tap quick move (Next open · Tomorrow · Rebalance) without leaving the timeline
- * - Optional, zero-shame "Log why" disclosure for execution learning
- * - Multi-item "Review all" drawer when 2+ items elapsed + 1-tap "Later" collapse
- */
+function msToHHMM(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps> = ({
   queue,
   onConfirmDone,
@@ -62,13 +68,20 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
   onConfirmMissed,
   onQuickMove,
   onEditEvent,
+  onEditItem,
+  onOpenFullEditor,
 }) => {
   const current = queue[0] ?? null;
   const [drawer, setDrawer] = useState<InlineDrawer>('NONE');
+  const [cardExpanded, setCardExpanded] = useState(false);
   const [listExpanded, setListExpanded] = useState(false);
   const [snoozedForSession, setSnoozedForSession] = useState(false);
   const [selectedReason, setSelectedReason] = useState<string>('');
   const [customNote, setCustomNote] = useState('');
+  const [editTarget, setEditTarget] = useState<CheckInQueueItem | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editTimeValue, setEditTimeValue] = useState('09:00');
+  const [savingEdit, setSavingEdit] = useState(false);
   const [actualTimeValue, setActualTimeValue] = useState(() => {
     const now = new Date();
     return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -76,6 +89,7 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
 
   useEffect(() => {
     setDrawer('NONE');
+    setEditTarget(null);
     setSelectedReason('');
     setCustomNote('');
     const now = new Date();
@@ -94,6 +108,7 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
   if (!current) return null;
 
   const remainingCount = queue.length;
+  const canEditAny = Boolean(onEditItem || onEditEvent || onOpenFullEditor);
 
   const handleDone = (item: CheckInQueueItem) => {
     triggerHaptic('success');
@@ -124,6 +139,47 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
     onConfirmMissed(item, selectedReason, customNote.trim(), 'RESCHEDULE');
   };
 
+  const openInlineEdit = (item: CheckInQueueItem) => {
+    triggerHaptic('select');
+    if (item.kind === 'EVENT' && onEditEvent) {
+      onEditEvent(item.id);
+      return;
+    }
+    if (drawer === 'EDIT' && editTarget?.id === item.id) {
+      setDrawer('NONE');
+      setEditTarget(null);
+      return;
+    }
+    setListExpanded(false);
+    setEditTarget(item);
+    setEditTitle(item.title);
+    setEditTimeValue(msToHHMM(item.startMs));
+    setDrawer('EDIT');
+  };
+
+  const handleSaveInlineEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = editTarget ?? current;
+    const cleanedTitle = editTitle.trim();
+    const startMinutes = extractMinutesFromHHMM(editTimeValue);
+    if (!cleanedTitle || startMinutes === null) return;
+
+    if (onEditItem) {
+      setSavingEdit(true);
+      try {
+        await onEditItem(target, { title: cleanedTitle, startMinutes });
+        triggerHaptic('success');
+        setDrawer('NONE');
+        setEditTarget(null);
+      } finally {
+        setSavingEdit(false);
+      }
+    } else if (onOpenFullEditor) {
+      onOpenFullEditor(target);
+      setDrawer('NONE');
+    }
+  };
+
   // Collapsed quiet recall bar when user taps "Later" — never blocks the timeline
   if (snoozedForSession) {
     return (
@@ -149,6 +205,81 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
     );
   }
 
+  // Ultra-compact single-row check-in bar by default so Today's Habits & Timeline never get shoved down
+  if (!cardExpanded) {
+    return (
+      <div
+        data-testid="conversational-checkin-compact"
+        className="w-full rounded-2xl bg-white dark:bg-[#171929] border border-[#E2DCFB] dark:border-[#2C2F48] px-3.5 py-2 shadow-2xs flex flex-wrap sm:flex-nowrap items-center justify-between gap-2"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('select');
+            setCardExpanded(true);
+          }}
+          className="min-w-0 flex-1 flex items-center gap-2 text-left cursor-pointer group"
+        >
+          <span className="w-6 h-6 rounded-lg bg-[#F0EDFF] dark:bg-[#262248] text-[#5B4BE7] dark:text-[#A9A2FF] flex items-center justify-center shrink-0">
+            <Clock className="w-3.5 h-3.5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="text-xs font-extrabold text-[#1A1B2E] dark:text-white truncate block group-hover:text-[#5B4BE7] transition">
+              {current.title}
+            </span>
+            <span className="text-[10.5px] font-semibold text-[#646683] dark:text-[#9CA3C4] tabular-nums block">
+              Check-in · {formatTimeShort(current.startMs)}
+              {remainingCount > 1 ? ` · +${remainingCount - 1} more` : ''}
+            </span>
+          </span>
+        </button>
+
+        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+          <button
+            type="button"
+            onClick={() => handleDone(current)}
+            aria-label={`Mark ${current.title} done`}
+            className="min-h-[32px] px-2.5 rounded-xl bg-[#1E7A4F] hover:bg-[#176440] text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+          >
+            <Check className="w-3 h-3" strokeWidth={3} />
+            <span>Done</span>
+          </button>
+          <button
+            type="button"
+            data-testid="checkin-expand-btn"
+            onClick={() => {
+              triggerHaptic('select');
+              setCardExpanded(true);
+            }}
+            className="min-h-[32px] px-2.5 rounded-xl bg-[#F0EDFF] dark:bg-[#262248] hover:bg-[#E4DFFE] text-[#4C3CD9] dark:text-[#C4BEFF] text-[11px] font-extrabold transition cursor-pointer whitespace-nowrap"
+          >
+            Review
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('tap');
+              setSnoozedForSession(true);
+            }}
+            aria-label="Review later"
+            className="min-h-[32px] w-7 rounded-xl text-[#6E6F8C] dark:text-[#9CA3C4] hover:bg-[#F4F3FB] dark:hover:bg-[#23263B] inline-flex items-center justify-center transition cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const promptMeta = formatWhileAwayPrompt({
+    title: current.title,
+    startLabel: formatTimeShort(current.startMs),
+    isRecharge: Boolean(current.isRecharge),
+    elapsedCount: remainingCount,
+  });
+
+  const activeEditItem = editTarget ?? current;
+
   return (
     <motion.section
       layout
@@ -158,80 +289,82 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       aria-label="Past task check-in"
       data-testid="conversational-checkin-card"
-      className="rounded-[20px] bg-white dark:bg-[#171929] border border-[#DED8FF] dark:border-[#2C2F48] px-4 py-3.5 shadow-2xs space-y-2.5"
+      className="rounded-[20px] bg-white dark:bg-[#171929] border border-[#DED8FF] dark:border-[#2C2F48] px-4 py-3.5 shadow-2xs space-y-2.5 overflow-hidden"
     >
-      {/* Compact Header Metadata + Review All / Later controls */}
-      {(() => {
-        const promptMeta = formatWhileAwayPrompt({
-          title: current.title,
-          startLabel: formatTimeShort(current.startMs),
-          isRecharge: Boolean(current.isRecharge),
-          elapsedCount: remainingCount,
-        });
-        return (
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] min-w-0">
-              <span className="whitespace-nowrap">{promptMeta.headerBadge}</span>
-              <span aria-hidden="true" className="text-[#C7C1F4] dark:text-[#4F5477]">·</span>
-              <span className="tabular-nums text-[#5D607D] dark:text-[#A4ABC9] truncate">
-                {formatTimeShort(current.startMs)}
-              </span>
-            </div>
+      {/* Responsive Header Metadata + Review All / Later controls (zero overlap at 360px+) */}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] min-w-0">
+          <span className="whitespace-nowrap">{promptMeta.headerBadge}</span>
+          <span aria-hidden="true" className="text-[#C7C1F4] dark:text-[#4F5477]">·</span>
+          <span className="tabular-nums text-[#5D607D] dark:text-[#A4ABC9] whitespace-nowrap">
+            {formatTimeShort(current.startMs)}
+          </span>
+        </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              {remainingCount > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic('select');
-                    setListExpanded((v) => !v);
-                    setDrawer('NONE');
-                  }}
-                  aria-expanded={listExpanded}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] hover:opacity-80 whitespace-nowrap cursor-pointer"
-                >
-                  <span>{listExpanded ? 'Focus one' : `Review all (${remainingCount})`}</span>
-                  {listExpanded ? (
-                    <ChevronUp className="w-3 h-3" />
-                  ) : (
-                    <ChevronDown className="w-3 h-3" />
-                  )}
-                </button>
+        <div className="flex items-center gap-2.5 shrink-0 ml-auto">
+          {remainingCount > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('select');
+                setListExpanded((v) => !v);
+                setDrawer('NONE');
+              }}
+              aria-expanded={listExpanded}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] hover:opacity-80 whitespace-nowrap cursor-pointer"
+            >
+              <span>{listExpanded ? 'Focus one' : `Review all (${remainingCount})`}</span>
+              {listExpanded ? (
+                <ChevronUp className="w-3 h-3" />
+              ) : (
+                <ChevronDown className="w-3 h-3" />
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic('tap');
-                  setSnoozedForSession(true);
-                }}
-                aria-label="Review later"
-                className="text-[11px] font-bold text-[#6E6F8C] dark:text-[#9CA3C4] hover:text-[#1A1B2E] dark:hover:text-white whitespace-nowrap cursor-pointer transition"
-              >
-                Later
-              </button>
-            </div>
-          </div>
-        );
-      })()}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('tap');
+              setCardExpanded(false);
+              setDrawer('NONE');
+            }}
+            aria-label="Collapse check-in"
+            className="text-[11px] font-bold text-[#6E6F8C] dark:text-[#9CA3C4] hover:text-[#1A1B2E] dark:hover:text-white whitespace-nowrap cursor-pointer transition"
+          >
+            Compact
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('tap');
+              setSnoozedForSession(true);
+            }}
+            aria-label="Review later"
+            className="text-[11px] font-bold text-[#6E6F8C] dark:text-[#9CA3C4] hover:text-[#1A1B2E] dark:hover:text-white whitespace-nowrap cursor-pointer transition"
+          >
+            Later
+          </button>
+        </div>
+      </div>
 
       {listExpanded && remainingCount > 1 ? (
-        /* Fast multi-item batch triage list */
+        /* Fast multi-item batch triage list — stacks cleanly on mobile */
         <div className="divide-y divide-[#EFEDFB] dark:divide-[#262940]">
           {queue.map((item) => (
             <div
               key={item.id}
-              className="py-2 first:pt-0.5 last:pb-0 flex items-center justify-between gap-2.5"
+              className="py-2.5 first:pt-1 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
             >
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-extrabold text-[#1A1B2E] dark:text-white truncate">
+                <div className="text-[13px] font-extrabold text-[#1A1B2E] dark:text-white leading-snug break-words">
                   {item.title}
                 </div>
-                <div className="text-[11px] font-medium text-[#646683] dark:text-[#9CA3C4] tabular-nums">
+                <div className="text-[11px] font-medium text-[#646683] dark:text-[#9CA3C4] tabular-nums mt-0.5">
                   {formatTimeShort(item.startMs)} – {formatTimeShort(item.endMs)} ·{' '}
                   {formatDurationHuman(item.durationMinutes)}
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => handleDone(item)}
@@ -241,6 +374,17 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                   <Check className="w-3 h-3" strokeWidth={3} />
                   <span>Done</span>
                 </button>
+                {canEditAny && (
+                  <button
+                    type="button"
+                    onClick={() => openInlineEdit(item)}
+                    aria-label={`Edit ${item.title}`}
+                    className="min-h-[34px] px-2.5 rounded-xl bg-[#F4F3FB] dark:bg-[#23263B] hover:bg-[#E9E6F8] dark:hover:bg-[#2D314B] text-[#3B3D56] dark:text-[#E7E9F7] text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>Edit</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => handleMovePreset(item, 'NEXT_OPEN')}
@@ -263,26 +407,20 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
           ))}
         </div>
       ) : (
-        /* Focused single-item honest psychological check-in */
+        /* Focused single-item check-in */
         <div className="space-y-2.5">
-          <div className="space-y-0.5">
-            <div className="flex items-baseline justify-between gap-3">
-              <h3 className="text-[15px] font-extrabold text-[#1A1B2E] dark:text-white leading-snug truncate">
+          <div className="space-y-1">
+            <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-3">
+              <h3 className="text-[15px] font-extrabold text-[#1A1B2E] dark:text-white leading-snug break-words">
                 {current.title}
               </h3>
               <span className="text-[11px] font-semibold text-[#646683] dark:text-[#9CA3C4] tabular-nums whitespace-nowrap shrink-0">
-                {formatTimeShort(current.startMs)} – {formatTimeShort(current.endMs)}
+                {formatTimeShort(current.startMs)} – {formatTimeShort(current.endMs)} ·{' '}
+                {formatDurationHuman(current.durationMinutes)}
               </span>
             </div>
             <p className="text-xs font-medium text-[#52546E] dark:text-[#A4ABC9] leading-snug">
-              {
-                formatWhileAwayPrompt({
-                  title: current.title,
-                  startLabel: formatTimeShort(current.startMs),
-                  isRecharge: Boolean(current.isRecharge),
-                  elapsedCount: remainingCount,
-                }).question
-              }
+              {promptMeta.question}
             </p>
           </div>
 
@@ -293,7 +431,7 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
               whileTap={{ scale: 0.97 }}
               transition={SPRING_SNAPPY}
               onClick={() => handleDone(current)}
-              className="min-h-[40px] px-3 rounded-xl bg-[#1E7A4F] hover:bg-[#176440] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] px-2.5 rounded-xl bg-[#1E7A4F] hover:bg-[#176440] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
             >
               <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={3} />
               <span>Done</span>
@@ -312,7 +450,7 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                 setDrawer((prev) => (prev === 'MOVE' ? 'NONE' : 'MOVE'));
               }}
               aria-expanded={drawer === 'MOVE'}
-              className={`min-h-[40px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 border transition cursor-pointer whitespace-nowrap ${
+              className={`min-h-[40px] px-2.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 border transition cursor-pointer whitespace-nowrap ${
                 drawer === 'MOVE'
                   ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white'
                   : 'bg-[#F3F1FF] dark:bg-[#252246] hover:bg-[#E7E2FF] dark:hover:bg-[#312D5C] text-[#4535D1] dark:text-[#C7C1FF] border-[#DFDAFF] dark:border-[#3E3970]'
@@ -327,52 +465,146 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
               whileTap={{ scale: 0.97 }}
               transition={SPRING_SNAPPY}
               onClick={() => handleQuickSkip(current)}
-              className="min-h-[40px] px-3 rounded-xl bg-[#F4F3FB] dark:bg-[#23263B] hover:bg-[#E9E6F8] dark:hover:bg-[#2D314B] text-[#3B3D56] dark:text-[#E7E9F7] border border-[#E4E1F5] dark:border-[#3A3F60] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] px-2.5 rounded-xl bg-[#F4F3FB] dark:bg-[#23263B] hover:bg-[#E9E6F8] dark:hover:bg-[#2D314B] text-[#3B3D56] dark:text-[#E7E9F7] border border-[#E4E1F5] dark:border-[#3A3F60] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
             >
               <FastForward className="w-3.5 h-3.5 shrink-0" />
               <span>Skip</span>
             </motion.button>
           </div>
 
-          {/* Quiet optional learning controls: Different time · Add a quick note */}
-          <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
-            <div className="flex items-center gap-3 flex-wrap">
-              {onConfirmDoneAtTime && (
-                <button
-                  type="button"
-                  data-testid="checkin-different-time-btn"
-                  onClick={() => {
-                    triggerHaptic('select');
-                    setDrawer((prev) => (prev === 'ACTUAL_TIME' ? 'NONE' : 'ACTUAL_TIME'));
-                  }}
-                  aria-expanded={drawer === 'ACTUAL_TIME'}
-                  className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] hover:underline transition cursor-pointer whitespace-nowrap"
-                >
-                  <Clock className="w-3 h-3" />
-                  <span>
-                    {drawer === 'ACTUAL_TIME' ? 'Hide time' : 'Did it at another time'}
-                  </span>
-                </button>
-              )}
+          {/* Direct Edit + Different Time + Quick Note controls (cleanly wrapped) */}
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 pt-0.5">
+            {canEditAny && (
               <button
                 type="button"
+                data-testid="checkin-edit-btn"
+                onClick={() => openInlineEdit(current)}
+                aria-expanded={drawer === 'EDIT'}
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#1A1B2E] dark:text-[#E7E9F7] hover:text-[#5B4BE7] dark:hover:text-[#A9A2FF] transition cursor-pointer whitespace-nowrap"
+              >
+                <Pencil className="w-3 h-3" />
+                <span>{drawer === 'EDIT' ? 'Close edit' : 'Edit'}</span>
+              </button>
+            )}
+            {onConfirmDoneAtTime && (
+              <button
+                type="button"
+                data-testid="checkin-different-time-btn"
                 onClick={() => {
                   triggerHaptic('select');
-                  setDrawer((prev) => (prev === 'WHY' ? 'NONE' : 'WHY'));
+                  setDrawer((prev) => (prev === 'ACTUAL_TIME' ? 'NONE' : 'ACTUAL_TIME'));
                 }}
-                aria-expanded={drawer === 'WHY'}
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#646683] dark:text-[#9CA3C4] hover:text-[#5B4BE7] dark:hover:text-[#A9A2FF] transition cursor-pointer whitespace-nowrap"
+                aria-expanded={drawer === 'ACTUAL_TIME'}
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] hover:underline transition cursor-pointer whitespace-nowrap"
               >
-                <MessageSquarePlus className="w-3 h-3" />
-                <span>{drawer === 'WHY' ? 'Hide note' : 'Add a quick note'}</span>
+                <Clock className="w-3 h-3" />
+                <span>
+                  {drawer === 'ACTUAL_TIME' ? 'Hide time' : 'Did it at another time'}
+                </span>
               </button>
-            </div>
-            <span className="text-[11px] font-medium text-[#767894] dark:text-[#848CAE] tabular-nums">
-              {formatDurationHuman(current.durationMinutes)}
-            </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('select');
+                setDrawer((prev) => (prev === 'WHY' ? 'NONE' : 'WHY'));
+              }}
+              aria-expanded={drawer === 'WHY'}
+              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#646683] dark:text-[#9CA3C4] hover:text-[#5B4BE7] dark:hover:text-[#A9A2FF] transition cursor-pointer whitespace-nowrap"
+            >
+              <MessageSquarePlus className="w-3 h-3" />
+              <span>{drawer === 'WHY' ? 'Hide note' : 'Add a note'}</span>
+            </button>
           </div>
 
           <AnimatePresence initial={false}>
+            {drawer === 'EDIT' && (
+              <motion.form
+                key="edit-drawer"
+                data-testid="checkin-edit-drawer"
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.14 }}
+                onSubmit={(e) => void handleSaveInlineEdit(e)}
+                className="pt-2.5 border-t border-[#EFEDFB] dark:border-[#262940] space-y-2.5"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2">
+                  <div>
+                    <label
+                      htmlFor="checkin-edit-title-input"
+                      className="block text-[10px] font-bold uppercase tracking-wider text-[#646683] dark:text-[#9CA3C4] mb-1"
+                    >
+                      Name
+                    </label>
+                    <input
+                      id="checkin-edit-title-input"
+                      data-testid="checkin-edit-title-input"
+                      type="text"
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      placeholder="Activity name"
+                      className="w-full min-h-[38px] rounded-xl bg-[#F7F6FF] dark:bg-[#1E2133] border border-[#E4DFF8] dark:border-[#343958] focus:border-[#5B4BE7] focus:bg-white dark:focus:bg-[#23263B] px-3 text-xs font-semibold text-[#1A1B2E] dark:text-white outline-none transition"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="checkin-edit-time-input"
+                      className="block text-[10px] font-bold uppercase tracking-wider text-[#646683] dark:text-[#9CA3C4] mb-1"
+                    >
+                      Time
+                    </label>
+                    <input
+                      id="checkin-edit-time-input"
+                      data-testid="checkin-edit-time-input"
+                      type="time"
+                      value={editTimeValue}
+                      onChange={(e) => {
+                        if (e.target.value) setEditTimeValue(e.target.value);
+                      }}
+                      className="w-full sm:w-auto min-h-[38px] rounded-xl bg-[#F7F6FF] dark:bg-[#1E2133] border border-[#E4DFF8] dark:border-[#343958] px-2.5 text-xs font-extrabold tabular-nums text-[#1A1B2E] dark:text-white outline-none focus:border-[#5B4BE7]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      data-testid="checkin-edit-save-btn"
+                      disabled={savingEdit || !editTitle.trim()}
+                      className="min-h-[36px] px-3.5 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] disabled:opacity-50 text-white text-xs font-extrabold whitespace-nowrap transition cursor-pointer"
+                    >
+                      {savingEdit ? 'Saving...' : 'Save changes'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawer('NONE');
+                        setEditTarget(null);
+                      }}
+                      className="min-h-[36px] px-3 rounded-xl bg-[#F4F3FB] dark:bg-[#23263B] text-[#52546E] dark:text-[#C5CBE3] text-xs font-bold whitespace-nowrap transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+
+                  {onOpenFullEditor && activeEditItem.taskId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenFullEditor(activeEditItem);
+                        setDrawer('NONE');
+                      }}
+                      className="text-[11px] font-bold text-[#5B4BE7] dark:text-[#A9A2FF] hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      More options
+                    </button>
+                  )}
+                </div>
+              </motion.form>
+            )}
+
             {drawer === 'MOVE' && (
               <motion.div
                 key="move-drawer"
@@ -431,7 +663,7 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                 <div
                   className="flex flex-wrap gap-1.5"
                   role="group"
-                  aria-label="Reason for missing task"
+                  aria-label="Reason for skipping"
                 >
                   {MISSED_CHECKIN_REASONS.map((reason) => {
                     const active = selectedReason === reason.label;
@@ -458,9 +690,9 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                   })}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <label htmlFor="checkin-why-note" className="sr-only">
-                    Optional note about what happened
+                    Optional note
                   </label>
                   <input
                     id="checkin-why-note"
@@ -473,7 +705,7 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                         handleQuickSkip(current, selectedReason, customNote);
                       }
                     }}
-                    placeholder="Optional note for Prioritize to learn from..."
+                    placeholder="Add a quick note (optional)..."
                     className="flex-1 min-w-0 min-h-[36px] rounded-xl bg-[#F7F6FF] dark:bg-[#1E2133] border border-[#E4DFF8] dark:border-[#343958] focus:border-[#5B4BE7] focus:bg-white dark:focus:bg-[#23263B] px-3 text-xs font-semibold text-[#1A1B2E] dark:text-white placeholder:text-[#8E90AA] dark:placeholder:text-[#7F86A8] outline-none transition"
                   />
                   <button
@@ -481,11 +713,12 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                     onClick={() => handleQuickSkip(current, selectedReason, customNote)}
                     className="min-h-[36px] px-3.5 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-xs font-extrabold whitespace-nowrap shrink-0 transition cursor-pointer"
                   >
-                    Save & Skip
+                    Save &amp; Skip
                   </button>
                 </div>
               </motion.div>
             )}
+
             {drawer === 'ACTUAL_TIME' && onConfirmDoneAtTime && (
               <motion.form
                 key="actual-time-drawer"
@@ -501,13 +734,13 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                   playSfx('complete');
                   onConfirmDoneAtTime(current, mins);
                 }}
-                className="pt-2 border-t border-[#EFEDFB] dark:border-[#262940] flex items-center justify-between gap-2 flex-wrap"
+                className="pt-2 border-t border-[#EFEDFB] dark:border-[#262940] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
               >
                 <label
                   htmlFor="checkin-actual-time-input"
                   className="text-xs font-bold text-[#3D405C] dark:text-[#D5D9EE]"
                 >
-                  What time did you actually do it?
+                  When did you do it?
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -525,7 +758,7 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                     data-testid="checkin-actual-time-submit"
                     className="min-h-[36px] px-3.5 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-xs font-extrabold whitespace-nowrap transition cursor-pointer"
                   >
-                    Save &amp; Learn
+                    Save time
                   </button>
                 </div>
               </motion.form>

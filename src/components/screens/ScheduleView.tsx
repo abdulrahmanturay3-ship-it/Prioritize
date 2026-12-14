@@ -103,6 +103,8 @@ import {
   type CheckInQueueItem,
 } from '../ConversationalCheckInCard';
 import type { QuickMovePreset } from '../../domain/quickReschedule';
+import type { TaskEditPayload } from './TaskDetailSheet';
+import { formatMinutesToHHMM } from '../../domain/blueprint';
 import { BottomSheet } from '../primitives/BottomSheet';
 import {
   SPRING_BOUNCE,
@@ -169,6 +171,7 @@ interface ScheduleViewProps {
     preset: QuickMovePreset,
     blockId?: string
   ) => Promise<void> | void;
+  onEditTask?: (taskId: string, payload: TaskEditPayload) => Promise<void> | void;
   onOpenSettings: () => void;
   onUpdateDayBounds?: (next: { wakeMinutes: number; sleepMinutes: number }) => Promise<void> | void;
   onOpenLiveVoice?: () => void;
@@ -212,6 +215,7 @@ interface TimelineEntry {
   priority?: Task['priority'];
   subtaskCount?: number;
   subtaskDone?: number;
+  createdAtMs?: number | null;
 }
 
 function getGreeting(nowMs: number): string {
@@ -392,6 +396,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onCheckInComplete,
   onCheckInRecover,
   onQuickRescheduleTask,
+  onEditTask,
   onOpenSettings,
   onUpdateDayBounds,
   onOpenLiveVoice,
@@ -413,7 +418,6 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [inspectedEntry, setInspectedEntry] = useState<TimelineEntry | null>(null);
   const [celebratedEntryId, setCelebratedEntryId] = useState<string | null>(null);
   const [untimedHabitsExpanded, setUntimedHabitsExpanded] = useState(true);
-  const [guestBannerDismissed, setGuestBannerDismissed] = useState(false);
   const [rhythmShiftProposal, setRhythmShiftProposal] = useState<AdaptiveRhythmProposal | null>(
     null
   );
@@ -541,6 +545,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         priority: task.priority,
         subtaskCount: task.subtasks.length,
         subtaskDone: task.subtasks.filter((s) => s.isCompleted).length,
+        createdAtMs: blk.createdAt
+          ? new Date(blk.createdAt).getTime()
+          : task.createdAt
+            ? new Date(task.createdAt).getTime()
+            : null,
       });
     }
 
@@ -579,6 +588,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         isMissed,
         durationMinutes: Math.max(5, Math.round((endMs - startMs) / 60_000)),
         alarmEnabled: itemType === 'task',
+        createdAtMs: ev.createdAt ? new Date(ev.createdAt).getTime() : null,
       });
     }
 
@@ -728,30 +738,32 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     ? Math.max(0, Math.floor((currentEntry.endMs - nowMs) / 1000))
     : 0;
 
-  // Ordered queue of elapsed unconfirmed Focus Tasks AND daily meals/recharge routines today
-  // so Prioritize honestly asks "While you were away, did you catch this or at another time?"
+  // Ordered queue of elapsed unconfirmed Focus Tasks & Events ONLY whose window ended
+  // AFTER the user finished setup AND after the item was created (zero retroactive or meal spam).
+  const activeSinceMs = useMemo(() => {
+    if (!user.onboardingCompletedAt) return null;
+    const parsed = new Date(user.onboardingCompletedAt).getTime();
+    return Number.isFinite(parsed) ? parsed : null;
+  }, [user.onboardingCompletedAt]);
+
   const pendingCheckInQueue = useMemo<CheckInQueueItem[]>(() => {
     if (selectedDateKey !== todayKey) return [];
-    const checkInEligible = entries.filter(
-      (e) =>
-        shouldTrackMissedOrCheckIn(e.itemType) ||
-        (e.itemType === 'routine' && e.kind === 'REPEAT' && Boolean(e.routineSlot))
-    );
-    const fromEntries = buildPendingCheckInQueue(checkInEligible, nowMs).map<CheckInQueueItem>(
-      (e) => ({
-        id: e.id,
-        kind: e.kind === 'ANCHOR' || e.kind === 'HABIT' ? 'REPEAT' : e.kind,
-        title: e.title,
-        startMs: e.startMs,
-        endMs: e.endMs,
-        durationMinutes: e.durationMinutes,
-        blockId: e.blockId,
-        taskId: e.taskId,
-        routineKey: e.routineKey,
-        routineId: e.routineSlot?.id,
-        isRecharge: e.itemType === 'routine',
-      })
-    );
+    const checkInEligible = entries.filter((e) => shouldTrackMissedOrCheckIn(e.itemType));
+    const fromEntries = buildPendingCheckInQueue(checkInEligible, nowMs, {
+      activeSinceMs,
+    }).map<CheckInQueueItem>((e) => ({
+      id: e.id,
+      kind: e.kind === 'ANCHOR' || e.kind === 'HABIT' ? 'REPEAT' : e.kind,
+      title: e.title,
+      startMs: e.startMs,
+      endMs: e.endMs,
+      durationMinutes: e.durationMinutes,
+      blockId: e.blockId,
+      taskId: e.taskId,
+      routineKey: e.routineKey,
+      routineId: e.routineSlot?.id,
+      isRecharge: false,
+    }));
     const seenBlockIds = new Set(fromEntries.map((i) => i.blockId).filter(Boolean));
     const eligibleElapsed = filterCheckInEligibleBlocks(elapsedUnconfirmed, taskMap, todayKey);
     for (const blk of eligibleElapsed) {
@@ -761,6 +773,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       const startMs = new Date(blk.startAt).getTime();
       const endMs = new Date(blk.endAt).getTime();
       if (!(endMs > startMs) || nowMs < endMs) continue;
+      if (activeSinceMs !== null && endMs <= activeSinceMs) continue;
+      const createdAtIso = blk.createdAt ?? task.createdAt;
+      if (createdAtIso) {
+        const createdMs = new Date(createdAtIso).getTime();
+        if (Number.isFinite(createdMs) && endMs <= createdMs) continue;
+      }
       fromEntries.push({
         id: blk.id,
         kind: 'BLOCK',
@@ -773,7 +791,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       });
     }
     return fromEntries.sort((a, b) => a.startMs - b.startMs);
-  }, [entries, elapsedUnconfirmed, taskMap, selectedDateKey, todayKey, nowMs]);
+  }, [entries, elapsedUnconfirmed, taskMap, selectedDateKey, todayKey, nowMs, activeSinceMs]);
 
   const upcomingAlarmMeta = useMemo(
     () =>
@@ -1312,42 +1330,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
       )}
 
-      {/* Promise Land Quiet Guest Save Strip — lets users enjoy their live plan first, then save in 1 tap */}
-      {isGuest && !guestBannerDismissed && onPromptSaveAccount && (
-        <div
-          data-testid="guest-promise-land-banner"
-          className="rounded-2xl bg-[#FAF8FF] dark:bg-[#191C36] border border-[#E2DCFB] dark:border-[#313661] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-        >
-          <div className="min-w-0">
-            <div className="text-xs font-extrabold text-[#1A1B2E] dark:text-white leading-snug">
-              Your calm day is live · Local preview
-            </div>
-            <p className="text-[11px] font-medium text-[#52546E] dark:text-[#A4ABC9] leading-snug mt-0.5">
-              Sign in free to back up your plan &amp; lock a Founding 50 lifetime Pro spot.
-            </p>
-          </div>
-          <div className="flex items-center justify-between sm:justify-end gap-1.5 shrink-0">
-            <button
-              type="button"
-              data-testid="guest-banner-save-btn"
-              onClick={onPromptSaveAccount}
-              className="min-h-[34px] px-3.5 rounded-xl bg-[#FBC94A] hover:bg-[#F5BE32] text-[#151628] border-b-2 border-[#D49D1F] text-xs font-extrabold whitespace-nowrap cursor-pointer transition"
-            >
-              Save Progress
-            </button>
-            <button
-              type="button"
-              aria-label="Dismiss save reminder"
-              onClick={() => setGuestBannerDismissed(true)}
-              className="w-7 h-7 rounded-lg text-[#767894] hover:text-[#1A1B2E] dark:hover:text-white flex items-center justify-center cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 4. Honest While-You-Were-Away Check-In Strip */}
+      {/* 4. Compact Non-Intrusive Check-In Strip (only for genuinely elapsed Focus Tasks after setup) */}
       {selectedDateKey === todayKey && pendingCheckInQueue.length > 0 && (
         <ConversationalCheckInCard
           queue={pendingCheckInQueue}
@@ -1409,6 +1392,40 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             }
           }}
           onEditEvent={onOpenEventEdit}
+          onOpenFullEditor={(item) => {
+            if (item.taskId) {
+              onOpenTaskDetail(item.taskId, item.blockId);
+            } else if (item.kind === 'EVENT' && onOpenEventEdit) {
+              onOpenEventEdit(item.id);
+            }
+          }}
+          onEditItem={async (item, updates) => {
+            if (item.routineId && onUpdateRoutine) {
+              await onUpdateRoutine(item.routineId, {
+                title: updates.title,
+                startMinutes: updates.startMinutes,
+              });
+              return;
+            }
+            if (item.taskId && onEditTask) {
+              const existingTask = taskMap.get(item.taskId);
+              if (existingTask) {
+                await onEditTask(item.taskId, {
+                  title: updates.title,
+                  priority: existingTask.priority,
+                  estimateMinutes: item.durationMinutes,
+                  notes: existingTask.notes,
+                  scheduledDateKey: todayKey,
+                  startHHMM: formatMinutesToHHMM(updates.startMinutes),
+                  blockId: item.blockId,
+                });
+                return;
+              }
+            }
+            if (item.kind === 'EVENT' && onOpenEventEdit) {
+              onOpenEventEdit(item.id);
+            }
+          }}
           onConfirmMissed={(item, reason, customNote, action) => {
             if (reason || customNote) {
               onRecordMissedReason?.({
@@ -1454,7 +1471,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </div>
           <div className="min-w-0 flex-1 space-y-2">
             <div className="text-[11px] font-extrabold text-[#5B4BE7] dark:text-[#A9A2FF]">
-              Charlie Blue · Learning your real rhythm
+              Daily rhythm update
             </div>
             <h3 className="text-xs sm:text-sm font-extrabold text-[#1A1B2E] dark:text-white leading-snug">
               {rhythmShiftProposal.headline}
@@ -1490,7 +1507,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </motion.section>
       )}
 
-      {/* Adaptive Daily Routine Learning Card — never stacks on top of Check-In so Today's timeline stays above the fold */}
+      {/* Adaptive Daily Routine Card — never stacks on top of Check-In so Today's timeline stays above the fold */}
       {adaptiveRoutineSuggestion && !(selectedDateKey === todayKey && pendingCheckInQueue.length > 0) && (
         <motion.section
           data-testid="adaptive-routine-card"
@@ -1506,7 +1523,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[11px] font-extrabold text-[#5B4BE7] dark:text-[#A9A2FF]">
-                  Charlie Blue · Adaptive Routine
+                  Routine timing suggestion
                 </div>
                 <h3 className="text-xs sm:text-sm font-extrabold text-[#1A1B2E] dark:text-white leading-snug mt-0.5">
                   {adaptiveRoutineSuggestion.headline}

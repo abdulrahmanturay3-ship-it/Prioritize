@@ -462,7 +462,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1E3A8A]">
                 <Sparkles className="w-3.5 h-3.5 text-[#5B4BE7]" />
-                <span>Charlie noticed a pattern</span>
+                <span>Suggested repeating routine</span>
               </div>
               <span className="text-[10px] font-extrabold text-[#4332C8] bg-white px-2 py-0.5 rounded-full border border-[#DCD6FA]">
                 1-tap lock
@@ -522,17 +522,16 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
             </span>
           </div>
           <p className="text-[11px] text-[#52546E] leading-relaxed">
-            Set your workouts, deep work, meals, personal practice, and wind-down once. High-difficulty
-            slots automatically get tailored prep-steps from your past check-ins.
+            Set your workouts, deep work, meals, and wind-down once so they appear automatically each day.
           </p>
 
           {learningSummary.totalCheckIns > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#E6E0FA]">
               <span className="text-[11px] font-semibold text-[#4332C8] tabular-nums">
-                Learning from {learningSummary.totalCheckIns}{' '}
-                {learningSummary.totalCheckIns === 1 ? 'check-in' : 'check-ins'}
+                Based on {learningSummary.totalCheckIns}{' '}
+                {learningSummary.totalCheckIns === 1 ? 'logged check-in' : 'logged check-ins'}
                 {learningSummary.topDifficultyLabel
-                  ? ` · Top friction: ${learningSummary.topDifficultyLabel}`
+                  ? ` · Common blocker: ${learningSummary.topDifficultyLabel}`
                   : ''}
               </span>
               {highDifficultyWithoutPrep.length > 0 && (
@@ -822,12 +821,12 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                   <div className="text-[11px] font-semibold mt-0.5 text-[#52546E]">
                     {draftAnalysis.difficultyLevel === 'HIGH' ? (
                       <span className="text-[#B86E14] font-bold">
-                        High-difficulty routine · Auto-populated from your check-ins
+                        Suggested prep steps (editable)
                       </span>
                     ) : draftAnalysis.difficultyLevel === 'MODERATE' ? (
-                      <span>Moderate effort · Tap any suggested step below to include it</span>
+                      <span>Tap any suggested step below to include it</span>
                     ) : (
-                      <span>Low friction · Optional prep checklist for Focus mode</span>
+                      <span>Optional prep checklist for Focus mode</span>
                     )}
                   </div>
                 </div>
@@ -882,7 +881,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                 <div className="space-y-1.5 pt-0.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#767894]">
-                      Suggested from execution insights
+                      Quick prep ideas
                     </span>
                     <button
                       type="button"

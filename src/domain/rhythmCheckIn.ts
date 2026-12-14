@@ -104,14 +104,13 @@ export function buildImmediateRhythmProposal(params: {
     headline: `Shift "${params.itemTitle}" to ${suggestedLabel}?`,
     body:
       count >= 2
-        ? `You’ve done ${params.itemTitle} around ${suggestedLabel} ${count} times instead of ${scheduledLabel}. Update your daily rhythm so Prioritize plans around your real hours?`
-        : `Got it — you caught ${params.itemTitle} at ${suggestedLabel} instead of ${scheduledLabel}. Want to shift it to ${suggestedLabel} on your daily rhythm?`,
+        ? `You usually do ${params.itemTitle} around ${suggestedLabel} instead of ${scheduledLabel}. Update your daily time?`
+        : `You did ${params.itemTitle} at ${suggestedLabel} instead of ${scheduledLabel}. Shift it to ${suggestedLabel} on your daily rhythm?`,
   };
 }
 
 /**
- * Generates an honest, zero-guilt psychological check-in question for an elapsed item
- * while the user was away from the app.
+ * Generates a calm, grounded check-in prompt for an elapsed item.
  */
 export function formatWhileAwayPrompt(params: {
   title: string;
@@ -121,19 +120,19 @@ export function formatWhileAwayPrompt(params: {
 }): { headerBadge: string; question: string } {
   const headerBadge =
     params.elapsedCount > 1
-      ? `While you were away · ${params.elapsedCount} happened`
-      : 'While you were away';
+      ? `Check-in · ${params.elapsedCount} to review`
+      : 'Check-in';
 
   if (params.isRecharge) {
     return {
       headerBadge,
-      question: `What about ${params.title}? Did you catch it around ${params.startLabel}, or at a different time?`,
+      question: `Did you catch ${params.title} around ${params.startLabel}?`,
     };
   }
 
   return {
     headerBadge,
-    question: `Honestly, did you get to finish "${params.title}" — or did your day shift?`,
+    question: `Did you finish "${params.title}"?`,
   };
 }
 

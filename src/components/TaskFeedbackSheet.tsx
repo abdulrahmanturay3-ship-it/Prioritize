@@ -87,7 +87,7 @@ export const TaskFeedbackSheet: React.FC<TaskFeedbackSheetProps> = ({
       open={Boolean(target)}
       onClose={onClose}
       title="Quick Pace Check-In"
-      subtitle={`"${target.taskTitle}" · Optional 5-second log to sharpen future estimates.`}
+      subtitle={`"${target.taskTitle}" · Quick note to adjust your future time estimates.`}
     >
       <form onSubmit={handleSave} className="space-y-4">
         {/* Outcome */}

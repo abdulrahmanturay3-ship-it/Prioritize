@@ -3,6 +3,7 @@ export type AuthPromptReason =
   | 'save_plan'
   | 'charlie_blue'
   | 'add_event'
+  | 'schedule_future'
   | 'exit_save'
   | 'pro_feature';
 
@@ -42,6 +43,13 @@ export function getContextualAuthCopy(
         title: 'Save your new event & protect your plan',
         subtitle: `${namePrefix}your calm schedule is taking shape. Sign in free in 10 seconds so your events, recharge blocks, and reminders stay backed up everywhere.`,
         dismissLabel: 'Save on this device only',
+      };
+    case 'schedule_future':
+      return {
+        badgeText: 'Planning ahead · Free Founding Access',
+        title: 'Save your plan for tomorrow & upcoming days',
+        subtitle: `${namePrefix}you are already planning ahead. Sign in free so tomorrow’s timeline, reminders, and tasks stay synced when you return.`,
+        dismissLabel: 'Keep on this device only',
       };
     case 'exit_save':
       return {

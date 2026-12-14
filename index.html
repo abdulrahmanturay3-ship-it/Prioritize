@@ -58,6 +58,11 @@
   </head>
   <body class="bg-[#F7F7FC] text-[#1A1B2E] antialiased">
     <div id="root">
+      <style>
+        @keyframes prFloat { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-4px); } }
+        @keyframes prSlide { 0% { transform: translateX(-30%); } 50% { transform: translateX(40%); } 100% { transform: translateX(120%); } }
+        @media (prefers-reduced-motion: reduce) { .pr-anim { animation: none !important; } }
+      </style>
       <div
         class="min-h-dvh flex items-center justify-center p-6 bg-[#F7F6FF]"
         role="status"
@@ -71,8 +76,18 @@
               <div class="text-xs font-extrabold text-[#5B4BE7] mt-0.5">Starting Prioritize...</div>
             </div>
           </div>
-          <div class="h-2.5 w-full rounded-full bg-[#ECE9FF] overflow-hidden">
-            <div class="h-full w-[28%] rounded-full bg-linear-to-r from-[#5B4BE7] to-[#8A7BFF]"></div>
+          <div class="rounded-2xl bg-[#F4F2FF] border border-[#E5E0FB] p-3 space-y-2">
+            <div class="pr-anim rounded-xl bg-[#5B4BE7] text-white px-3 py-2 flex items-center justify-between text-[11px] font-bold" style="animation: prFloat 2.4s ease-in-out infinite;">
+              <span>Morning Focus</span>
+              <span style="color:#FFE484;">9:00 AM</span>
+            </div>
+            <div class="rounded-xl bg-white border border-[#E5E0FB] px-3 py-1.5 flex items-center justify-between text-[11px] font-bold text-[#1A1B2E]">
+              <span>Protected Recharge</span>
+              <span class="text-[#646683]">12:30 PM</span>
+            </div>
+          </div>
+          <div class="h-2.5 w-full rounded-full bg-[#ECE9FF] overflow-hidden relative">
+            <div class="pr-anim h-full w-[45%] rounded-full bg-linear-to-r from-[#5B4BE7] to-[#8A7BFF]" style="animation: prSlide 1.6s ease-in-out infinite;"></div>
           </div>
           <div class="text-[11.5px] font-medium text-[#646683]">
             Opening your calm visual workspace...

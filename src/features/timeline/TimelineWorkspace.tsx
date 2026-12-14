@@ -273,6 +273,7 @@ export const TimelineWorkspace: React.FC<TimelineWorkspaceProps> = ({ app }) => 
               }}
               onCheckInRecover={app.handleCheckInRecover}
               onQuickRescheduleTask={app.handleQuickRescheduleTask}
+              onEditTask={app.handleEditTask}
               onOpenSettings={() => app.setActiveTab('dashboard')}
               onUpdateDayBounds={(next) => app.handleUpdateSettings(next)}
               onOpenLiveVoice={app.openLiveVoiceModal}

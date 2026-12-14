@@ -307,7 +307,7 @@ export const TimeUpAlarmModal: React.FC<TimeUpAlarmModalProps> = ({
                     Did you finish &ldquo;{alarm.taskTitle}&rdquo;?
                   </h2>
                   <p className="text-xs text-[#52546E]">
-                    Your answer updates today&apos;s timeline and helps Prioritize learn your pace.
+                    Your answer updates today&apos;s timeline right away.
                   </p>
                 </div>
 

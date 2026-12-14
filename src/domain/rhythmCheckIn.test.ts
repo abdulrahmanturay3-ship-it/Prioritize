@@ -19,6 +19,10 @@ test('getContextualAuthCopy tailors psychological messaging per Promise Land tri
   const exit = getContextualAuthCopy('exit_save', 'Sam');
   assert.match(exit.title, /Save the day you just built/i);
   assert.match(exit.subtitle, /Sam,/);
+
+  const future = getContextualAuthCopy('schedule_future', 'Alex');
+  assert.match(future.title, /tomorrow/i);
+  assert.match(future.subtitle, /Alex,/);
 });
 
 test('buildImmediateRhythmProposal proposes shifting daily rhythm when actual time differs by >= 30m', () => {
@@ -49,8 +53,8 @@ test('formatWhileAwayPrompt adapts honestly for recharge vs focus items and pars
     isRecharge: true,
     elapsedCount: 2,
   });
-  assert.match(recharge.headerBadge, /While you were away · 2 happened/);
-  assert.match(recharge.question, /What about Lunch break/);
+  assert.match(recharge.headerBadge, /Check-in · 2 to review/);
+  assert.match(recharge.question, /Did you catch Lunch break around 12:30 PM\?/);
 
   const task = formatWhileAwayPrompt({
     title: 'Draft pitch deck',
@@ -58,8 +62,8 @@ test('formatWhileAwayPrompt adapts honestly for recharge vs focus items and pars
     isRecharge: false,
     elapsedCount: 1,
   });
-  assert.equal(task.headerBadge, 'While you were away');
-  assert.match(task.question, /Honestly, did you get to finish/);
+  assert.equal(task.headerBadge, 'Check-in');
+  assert.match(task.question, /Did you finish "Draft pitch deck"\?/);
 
   assert.equal(extractMinutesFromHHMM('14:15'), 855);
   assert.equal(extractMinutesFromHHMM('invalid'), null);

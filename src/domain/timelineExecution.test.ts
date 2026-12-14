@@ -411,3 +411,26 @@ test('confirmation is ONLY asked when a task end time is due, NEVER before (11:0
   assert.equal(dueTick.endAlarmSlot?.id, entry.id);
 });
 
+test('buildPendingCheckInQueue never fires retroactive check-ins for items that ended before onboardingCompletedAt or item createdAt', () => {
+  const onboardingAt730pm = atTime(19, 30);
+  const now815pm = atTime(20, 15);
+
+  const items = [
+    // Ended at 8:45 AM — before user finished onboarding at 7:30 PM
+    { id: 'morning-task', startMs: atTime(8, 0), endMs: atTime(8, 45), isCompleted: false, isMissed: false },
+    // Ended at 7:00 PM — before user finished onboarding at 7:30 PM
+    { id: 'evening-before-setup', startMs: atTime(18, 15), endMs: atTime(19, 0), isCompleted: false, isMissed: false },
+    // Created at 8:10 PM with an earlier end time (7:55 PM) — must NOT trigger immediately upon creation
+    { id: 'just-created-past', startMs: atTime(7, 0), endMs: atTime(19, 55), isCompleted: false, isMissed: false, createdAtMs: atTime(20, 10) },
+    // Created at 7:35 PM, ran 7:40 PM - 8:05 PM, now 8:15 PM — genuinely elapsed while app was active!
+    { id: 'genuinely-elapsed', startMs: atTime(19, 40), endMs: atTime(20, 5), isCompleted: false, isMissed: false, createdAtMs: atTime(19, 35) },
+  ];
+
+  const queue = buildPendingCheckInQueue(items, now815pm, { activeSinceMs: onboardingAt730pm });
+  assert.deepEqual(
+    queue.map((q) => q.id),
+    ['genuinely-elapsed']
+  );
+});
+
+

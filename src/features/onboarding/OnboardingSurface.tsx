@@ -1,13 +1,18 @@
 import React, { Suspense, lazy } from 'react';
 import { Toaster } from 'sonner';
 import { AppLoadingState } from '../../components/AppLoadingState';
-import { AuthAccountModal } from '../../components/AuthAccountModal';
 import { MobilePhoneFrame } from '../../components/MobilePhoneFrame';
 import type { PrioritizeAppController } from '../../hooks/usePrioritizeApp';
 
 const OnboardingScreen = lazy(() =>
   import('../../components/screens/OnboardingScreen').then((m) => ({
     default: m.OnboardingScreen,
+  }))
+);
+
+const AuthAccountModal = lazy(() =>
+  import('../../components/AuthAccountModal').then((m) => ({
+    default: m.AuthAccountModal,
   }))
 );
 
@@ -44,23 +49,27 @@ export const OnboardingSurface: React.FC<OnboardingSurfaceProps> = ({ app }) => 
         />
       </Suspense>
 
-      <AuthAccountModal
-        open={app.authModalOpen}
-        onClose={() => app.setAuthModalOpen(false)}
-        defaultMode="signin"
-        signingIn={app.authLoading}
-        authError={app.authError}
-        onGoogleAuth={async () => {
-          await app.handleGoogleSignIn();
-        }}
-        onFacebookAuth={async () => {
-          await app.handleFacebookSignIn();
-        }}
-        onEmailAuth={async (creds) => {
-          await app.handleEmailSignInOrSignUp(creds);
-        }}
-        onForgotPassword={app.handleSendPasswordReset}
-      />
+      {app.authModalOpen && (
+        <Suspense fallback={null}>
+          <AuthAccountModal
+            open={app.authModalOpen}
+            onClose={() => app.setAuthModalOpen(false)}
+            defaultMode="signin"
+            signingIn={app.authLoading}
+            authError={app.authError}
+            onGoogleAuth={async () => {
+              await app.handleGoogleSignIn();
+            }}
+            onFacebookAuth={async () => {
+              await app.handleFacebookSignIn();
+            }}
+            onEmailAuth={async (creds) => {
+              await app.handleEmailSignInOrSignUp(creds);
+            }}
+            onForgotPassword={app.handleSendPasswordReset}
+          />
+        </Suspense>
+      )}
     </MobilePhoneFrame>
   );
 };

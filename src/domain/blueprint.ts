@@ -806,8 +806,10 @@ export function buildDayBlueprintFromOnboarding(
     alarmVibrate: true,
     warnBeforeMinutes: 5,
     hasCompletedOnboarding: true,
+    onboardingCompletedAt: new Date(nowMs).toISOString(),
     scheduleVersion: 1,
   };
+  const createdAtIso = new Date(nowMs).toISOString();
 
   const inboxId = 'proj-inbox';
   const starterProjects: Project[] = [
@@ -861,6 +863,7 @@ export function buildDayBlueprintFromOnboarding(
         warnBeforeMinutes: 0,
         isActive: true,
         sortOrder: builtRoutines.length,
+        createdAt: createdAtIso,
       });
       continue;
     }
@@ -882,6 +885,7 @@ export function buildDayBlueprintFromOnboarding(
       originIanaTz: user.ianaTimezone,
       localWallStart: anchor.startTime,
       isLocked: true,
+      createdAt: createdAtIso,
     });
   }
 
@@ -931,6 +935,7 @@ export function buildDayBlueprintFromOnboarding(
         warnBeforeMinutes: 0,
         isActive: true,
         sortOrder: builtRoutines.length,
+        createdAt: createdAtIso,
       });
       continue;
     }
@@ -976,6 +981,7 @@ export function buildDayBlueprintFromOnboarding(
         hasHardDueBy || idx === 0 || Boolean(t.scheduledDateKey) ? resolvedDueDate : null,
       version: 1,
       subtasks: [],
+      createdAt: createdAtIso,
     };
   });
 
@@ -1009,6 +1015,7 @@ export function buildDayBlueprintFromOnboarding(
         status: 'SCHEDULED',
         isLocked: true,
         scheduleVersion: 1,
+        createdAt: createdAtIso,
       });
     } else if (targetDate !== todayKey) {
       // Future-dated task without exact clock time: anchor at workStartMinutes on that date
@@ -1025,6 +1032,7 @@ export function buildDayBlueprintFromOnboarding(
         status: 'SCHEDULED',
         isLocked: false,
         scheduleVersion: 1,
+        createdAt: createdAtIso,
       });
     } else {
       flexibleTasks.push(task);
@@ -1082,11 +1090,47 @@ export function buildDayBlueprintFromOnboarding(
         tasksToSchedule: edfFlexibleTasks,
         timezone: tz,
       })
-    : { placedBlocks: [], unplacedTasks: flexibleTasks };
+    : flexibleTasks.length > 0
+      ? (() => {
+          // Late-night onboarding past today's sleep window: cleanly schedule starter priorities
+          // into Tomorrow morning so the user sees an active, structured plan instead of an empty Inbox.
+          const tomorrowKey = addDaysToDateKey(todayKey, 1);
+          const tomorrowStartMs =
+            zonedDateKeyToDayStartMs(tomorrowKey, tz) + safeWorkStart * MS_PER_MIN;
+          const tomorrowBusy = buildProtectedBusyEventsForDate(
+            fixedEvents,
+            builtRoutines,
+            tomorrowKey,
+            user.ianaTimezone,
+            Boolean(tz)
+          );
+          const tomorrowPinned = pinnedBlocks.filter(
+            (b) => formatDateKeyInTimezone(new Date(b.startAt).getTime(), tz) === tomorrowKey
+          );
+          const tomorrowTasks: Task[] = flexibleTasks.map((t) => ({
+            ...t,
+            dueLocalDate: tomorrowKey,
+            dueAt: new Date(
+              zonedDateKeyToDayStartMs(tomorrowKey, tz) + safeWorkEnd * MS_PER_MIN
+            ).toISOString(),
+          }));
+          return scheduleTasksEDF({
+            dateKey: tomorrowKey,
+            nowMs: tomorrowStartMs,
+            settings: user,
+            events: tomorrowBusy,
+            lockedBlocks: tomorrowPinned,
+            tasksToSchedule: tomorrowTasks,
+            timezone: tz,
+          });
+        })()
+      : { placedBlocks: [], unplacedTasks: flexibleTasks };
 
   const allPlacedBlocks = [
     ...pinnedBlocks,
-    ...edf.placedBlocks.filter((b) => !pinnedBlocks.some((p) => p.id === b.id)),
+    ...edf.placedBlocks
+      .filter((b) => !pinnedBlocks.some((p) => p.id === b.id))
+      .map((b) => ({ ...b, createdAt: b.createdAt ?? createdAtIso })),
   ].sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
 
   const placedTaskIds = new Set(allPlacedBlocks.map((b) => b.taskId));

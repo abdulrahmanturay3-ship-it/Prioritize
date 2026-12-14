@@ -39,6 +39,19 @@ export function prefetchCoreSheets(): void {
 export function scheduleIdlePrefetch(): () => void {
   if (typeof window === 'undefined') return () => {};
 
+  // Respect slow connections and Data Saver so initial interaction stays instant
+  const nav = navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  const conn = nav.connection;
+  if (
+    conn?.saveData ||
+    conn?.effectiveType === 'slow-2g' ||
+    conn?.effectiveType === '2g'
+  ) {
+    return () => {};
+  }
+
   const run = () => {
     prefetchCoreSheets();
     prefetchWorkspaceTabs();
@@ -51,12 +64,12 @@ export function scheduleIdlePrefetch(): () => void {
   };
 
   if (typeof idleWindow.requestIdleCallback === 'function') {
-    const idleId = idleWindow.requestIdleCallback(run, { timeout: 1400 });
+    const idleId = idleWindow.requestIdleCallback(run, { timeout: 1800 });
     return () => {
       idleWindow.cancelIdleCallback?.(idleId);
     };
   }
 
-  const timer = window.setTimeout(run, 650);
+  const timer = window.setTimeout(run, 900);
   return () => window.clearTimeout(timer);
 }
