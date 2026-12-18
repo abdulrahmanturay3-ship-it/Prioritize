@@ -426,15 +426,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             onCompleteEvent(item.eventId, item.title, item.durationMinutes);
                           }
                         }}
-                        className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition cursor-pointer ${
-                          item.isCompleted
-                            ? 'bg-[#1E7A4F] border-[#1E7A4F] text-white'
-                            : item.kind === 'EVENT'
-                              ? 'border-[#F2B830] hover:border-[#D99B16] bg-[#FFFBEB] dark:bg-[#2A2315]'
-                              : 'border-[#CBC6EE] dark:border-[#494C73] hover:border-[#5B4BE7] bg-white dark:bg-[#191B30]'
-                        }`}
+                        className="w-10 h-10 -ml-2 rounded-full flex items-center justify-center shrink-0 transition cursor-pointer disabled:cursor-default group"
                       >
-                        {item.isCompleted && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
+                        <span
+                          className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition ${
+                            item.isCompleted
+                              ? 'bg-[#1E7A4F] border-[#1E7A4F] text-white'
+                              : item.kind === 'EVENT'
+                                ? 'border-[#F2B830] group-hover:border-[#D99B16] bg-[#FFFBEB] dark:bg-[#2A2315]'
+                                : 'border-[#CBC6EE] dark:border-[#494C73] group-hover:border-[#5B4BE7] bg-white dark:bg-[#191B30]'
+                          }`}
+                        >
+                          {item.isCompleted && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
+                        </span>
                       </button>
 
                       <button

@@ -1,45 +1,46 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Toaster } from 'sonner';
 import { AppLoadingState } from './components/AppLoadingState';
 import { MobilePhoneFrame } from './components/MobilePhoneFrame';
 import { usePrioritizeApp } from './hooks/usePrioritizeApp';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 
 /**
  * Route- and surface-level code splitting keeps the initial JavaScript payload
  * lean on slow connections: visitors on `/` never download workspace modules,
  * and visitors on `/app` never download the marketing site or heavy modals until needed.
  */
-const WebsiteSurface = lazy(() =>
+const WebsiteSurface = lazyWithRetry(() =>
   import('./features/website/WebsiteSurface').then((m) => ({
     default: m.WebsiteSurface,
   }))
 );
 
-const OnboardingSurface = lazy(() =>
+const OnboardingSurface = lazyWithRetry(() =>
   import('./features/onboarding/OnboardingSurface').then((m) => ({
     default: m.OnboardingSurface,
   }))
 );
 
-const TimelineWorkspace = lazy(() =>
+const TimelineWorkspace = lazyWithRetry(() =>
   import('./features/timeline/TimelineWorkspace').then((m) => ({
     default: m.TimelineWorkspace,
   }))
 );
 
-const FocusOverlays = lazy(() =>
+const FocusOverlays = lazyWithRetry(() =>
   import('./features/focus/FocusOverlays').then((m) => ({
     default: m.FocusOverlays,
   }))
 );
 
-const CharlieLayer = lazy(() =>
+const CharlieLayer = lazyWithRetry(() =>
   import('./features/charlie/CharlieLayer').then((m) => ({
     default: m.CharlieLayer,
   }))
 );
 
-const AppSheetsLayer = lazy(() =>
+const AppSheetsLayer = lazyWithRetry(() =>
   import('./features/settings/AppSheetsLayer').then((m) => ({
     default: m.AppSheetsLayer,
   }))
@@ -50,15 +51,48 @@ const AppSheetsLayer = lazy(() =>
  * LaunchReadinessSheet completely from production bundles.
  */
 const DevLaunchReadinessSheet = import.meta.env.DEV
-  ? lazy(() =>
+  ? lazyWithRetry(() =>
       import('./components/LaunchReadinessSheet').then((m) => ({
         default: m.LaunchReadinessSheet,
       }))
     )
   : null;
 
+function useStickyTrigger(active: boolean): boolean {
+  const [triggered, setTriggered] = useState(active);
+  useEffect(() => {
+    if (active) setTriggered(true);
+  }, [active]);
+  return active || triggered;
+}
+
 export default function App() {
   const app = usePrioritizeApp();
+
+  const needsFocusOverlays = useStickyTrigger(
+    Boolean(app.activeStartPing || app.activeAlarm || app.completionCelebration)
+  );
+  const needsCharlieLayer = useStickyTrigger(
+    Boolean(app.jarvisOpen || app.liveVoiceOpen)
+  );
+  const needsSheetsLayer = useStickyTrigger(
+    Boolean(
+      app.captureOpen ||
+        app.detailTaskTarget ||
+        app.editingEvent ||
+        app.recoveryOpen ||
+        app.paywallOpen ||
+        app.habitsSheetOpen ||
+        app.routineBuilderOpen ||
+        app.insightsSheetOpen ||
+        app.pendingFeedbackTarget ||
+        app.shortcutsOpen ||
+        app.legalSheet.open ||
+        app.feedbackOpen ||
+        app.installModalOpen ||
+        app.authModalOpen
+    )
+  );
 
   // 1. Public Marketing Website (/)
   if (app.activeSurface === 'website') {
@@ -175,11 +209,21 @@ export default function App() {
       <Suspense fallback={<AppLoadingState mode="workspace" />}>
         <TimelineWorkspace app={app} />
       </Suspense>
-      <Suspense fallback={null}>
-        <FocusOverlays app={app} />
-        <CharlieLayer app={app} />
-        <AppSheetsLayer app={app} />
-      </Suspense>
+      {needsFocusOverlays && (
+        <Suspense fallback={null}>
+          <FocusOverlays app={app} />
+        </Suspense>
+      )}
+      {needsCharlieLayer && (
+        <Suspense fallback={null}>
+          <CharlieLayer app={app} />
+        </Suspense>
+      )}
+      {needsSheetsLayer && (
+        <Suspense fallback={null}>
+          <AppSheetsLayer app={app} />
+        </Suspense>
+      )}
     </MobilePhoneFrame>
   );
 }

@@ -1,6 +1,8 @@
 export type AuthPromptReason =
   | 'default'
   | 'save_plan'
+  | 'first_momentum'
+  | 'reminders'
   | 'charlie_blue'
   | 'add_event'
   | 'schedule_future'
@@ -24,12 +26,27 @@ export function getContextualAuthCopy(
   rawFirstName?: string | null
 ): ContextualAuthCopy {
   const cleanName = (rawFirstName ?? '').trim().split(/\s+/)[0] ?? '';
-  const namePrefix =
-    cleanName && cleanName.toLowerCase() !== 'friend' && cleanName.toLowerCase() !== 'planner'
-      ? `${cleanName}, `
-      : '';
+  const hasRealName =
+    Boolean(cleanName) &&
+    cleanName.toLowerCase() !== 'friend' &&
+    cleanName.toLowerCase() !== 'planner';
+  const namePrefix = hasRealName ? `${cleanName}, ` : '';
 
   switch (reason) {
+    case 'first_momentum':
+      return {
+        badgeText: 'Nice momentum · Free Founding Access',
+        title: hasRealName ? `Keep ${cleanName}’s plan synced & safe` : 'Keep your plan synced & safe',
+        subtitle: `${namePrefix}you’re already moving. Sign in free in 10 seconds so your tasks, daily anchors, and progress stay saved on your phone and laptop.`,
+        dismissLabel: 'Keep using on this device',
+      };
+    case 'reminders':
+      return {
+        badgeText: 'Timely reminders · Free Founding Access',
+        title: 'Turn on reminders across your devices',
+        subtitle: `${namePrefix}sign in free so Prioritize can keep your alarms, focus nudges, and daily rhythm synced everywhere.`,
+        dismissLabel: 'Use local reminders only',
+      };
     case 'charlie_blue':
       return {
         badgeText: 'Charlie Blue · Founding 50 Lifetime Pro',

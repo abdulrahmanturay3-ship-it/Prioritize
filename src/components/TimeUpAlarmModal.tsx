@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -81,9 +81,19 @@ export const TimeUpAlarmModal: React.FC<TimeUpAlarmModalProps> = ({
   const [muted, setMuted] = useState(false);
   const [selectedReason, setSelectedReason] = useState<string>(MISSED_CHECKIN_REASONS[0].label);
   const [reflectionNote, setReflectionNote] = useState('');
+  const backdropPointerDownRef = useRef(false);
+
+  const nextSlotRef = useRef(nextSlot);
+  nextSlotRef.current = nextSlot;
+  const alarmTitleRef = useRef(alarm?.taskTitle ?? '');
+  alarmTitleRef.current = alarm?.taskTitle ?? '';
+
+  const alarmKey = alarm
+    ? `${alarm.blockId}:${alarm.taskId}:${alarm.addedExtraMinutes}`
+    : null;
 
   useEffect(() => {
-    if (!alarm) {
+    if (!alarmKey) {
       stopRepeatingAlarm();
       return;
     }
@@ -92,16 +102,17 @@ export const TimeUpAlarmModal: React.FC<TimeUpAlarmModalProps> = ({
     setSelectedReason(MISSED_CHECKIN_REASONS[0].label);
     setReflectionNote('');
     startRepeatingAlarm('TIME_UP', alarmSound, alarmVibrate);
+    const preview = nextSlotRef.current;
     sendLocalBrowserNotification(
-      `Time is up: ${alarm.taskTitle}`,
-      nextSlot
-        ? `Up next: ${nextSlot.title} at ${formatTimeShort(nextSlot.startMs)}`
+      `Time is up: ${alarmTitleRef.current}`,
+      preview
+        ? `Up next: ${preview.title} at ${formatTimeShort(preview.startMs)}`
         : 'Tap to check in and keep your day moving.'
     );
     return () => {
       stopRepeatingAlarm();
     };
-  }, [alarm, alarmSound, alarmVibrate, nextSlot]);
+  }, [alarmKey, alarmSound, alarmVibrate]);
 
   const submitAnswer = (outcome: SessionOutcome, reasonLabel?: string) => {
     if (!alarm) return;
@@ -140,6 +151,16 @@ export const TimeUpAlarmModal: React.FC<TimeUpAlarmModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          onPointerDown={(e) => {
+            backdropPointerDownRef.current = e.target === e.currentTarget;
+          }}
+          onClick={(e) => {
+            if (backdropPointerDownRef.current && e.target === e.currentTarget) {
+              stopRepeatingAlarm();
+              onDismiss();
+            }
+            backdropPointerDownRef.current = false;
+          }}
           className={`${
             portalContainer ? 'absolute' : 'fixed'
           } inset-0 z-[60] pointer-events-auto flex items-end sm:items-center justify-center bg-[#141528]/72 backdrop-blur-sm p-3`}

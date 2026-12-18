@@ -489,7 +489,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </h2>
                 <p className="text-xs text-[#52546E] mt-0.5 leading-relaxed">
                   Create a free account or sign in with Email, Google, or Facebook to keep your
-                  schedule private, synced across devices, and connected to Charlie Blue.
+                  plan private, saved on all your devices, and connected to Charlie Blue.
                 </p>
               </div>
             </div>
@@ -935,7 +935,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
 
           <div className="bg-white border border-[#E8E6F5] rounded-[24px] p-5 space-y-4">
-            <h2 className="text-base font-extrabold text-[#1A1B2E]">Day Rhythm &amp; Reminders</h2>
+            <h2 className="text-base font-extrabold text-[#1A1B2E]">Daily Hours &amp; Reminders</h2>
 
             {/* Dedicated Wake Up & Sleep Boundary Control */}
             <button
@@ -993,7 +993,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 onClick={() => setShowBufferModal(true)}
                 className="min-w-0 bg-[#FFF6DF] hover:bg-[#FDEEC7] disabled:opacity-60 rounded-2xl p-3 sm:p-3.5 text-left transition cursor-pointer"
               >
-                <div className="text-xs font-bold text-[#52546E] truncate">Task Buffer</div>
+                <div className="text-xs font-bold text-[#52546E] truncate">Break Between Tasks</div>
                 <div className="text-[13px] sm:text-sm font-extrabold text-[#B86E14] mt-1 tabular-nums leading-snug">
                   {user.bufferMinutes === 0 ? 'None' : `${user.bufferMinutes}m`}
                 </div>
@@ -1006,9 +1006,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <div className="flex items-center gap-3 min-w-0">
                     <BellRing className="w-4 h-4 text-[#5B4BE7] shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[#1A1B2E]">In-App Focus Pings</div>
+                      <div className="text-sm font-bold text-[#1A1B2E]">In-App Reminders</div>
                       <div className="text-xs text-[#52546E]">
-                        Gentle sound chimes when a scheduled block starts or finishes while Prioritize is open
+                        Plays a soft chime when a task starts or ends while Prioritize is open
                       </div>
                     </div>
                   </div>
@@ -1016,7 +1016,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     type="button"
                     role="switch"
                     aria-checked={user.autopilotEnabled !== false}
-                    aria-label="Toggle In-App Focus Pings"
+                    aria-label="Toggle In-App Reminders"
                     disabled={!isOnline}
                     onClick={() =>
                       void onUpdateSettings({
@@ -1040,14 +1040,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       className="text-xs font-bold text-[#52546E] inline-flex items-center gap-1.5"
                     >
                       <Volume2 className="w-3.5 h-3.5 text-[#5B4BE7]" />
-                      <span>Focus ping sound</span>
+                      <span>Reminder sound</span>
                     </label>
                     <button
                       type="button"
                       onClick={onTestStartPing}
                       className="text-[11px] font-extrabold text-[#5B4BE7] hover:underline cursor-pointer"
                     >
-                      Test Focus Ping
+                      Test sound
                     </button>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1243,7 +1243,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               >
                 <span className="flex items-center gap-3 min-w-0 text-sm font-bold text-[#1A1B2E]">
                   <Download className="w-4 h-4 text-[#5B4BE7] shrink-0" />
-                  <span className="truncate">Export My Data (JSON)</span>
+                  <span className="truncate">Download a Copy of My Plan</span>
                 </span>
                 <ChevronRight className="w-4 h-4 text-[#767894] shrink-0" />
               </button>
@@ -1487,7 +1487,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               type="text"
               value={editMotto}
               onChange={(e) => setEditMotto(e.target.value)}
-              placeholder="e.g., One calm focus block at a time."
+              placeholder="e.g., One calm task at a time."
               className="w-full rounded-xl bg-[#F7F7FC] border border-[#E8E6F5] px-3.5 py-2.5 text-sm font-semibold text-[#1A1B2E]"
             />
           </div>
@@ -1518,8 +1518,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <BottomSheet
         open={showWorkModal}
         onClose={() => setShowWorkModal(false)}
-        title="Focus Hours"
-        subtitle="Preferred window for auto-scheduling work & study blocks."
+        title="Best Work Hours"
+        subtitle="When you like to do work and study tasks."
       >
         <form onSubmit={(e) => void handleSaveWorkWindow(e)} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">

@@ -1,27 +1,28 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { PrioritizeAppController } from '../../hooks/usePrioritizeApp';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
 import { prefetchCharlieHub } from '../../lib/routePrefetch';
 
-const JarvisCommandSheet = lazy(() =>
+const JarvisCommandSheet = lazyWithRetry(() =>
   import('../../components/JarvisCommandSheet').then((m) => ({
     default: m.JarvisCommandSheet,
   }))
 );
-const LiveVoiceModal = lazy(() =>
+const LiveVoiceModal = lazyWithRetry(() =>
   import('../../components/LiveVoiceModal').then((m) => ({ default: m.LiveVoiceModal }))
 );
-const HabitsTrackerContent = lazy(() =>
+const HabitsTrackerContent = lazyWithRetry(() =>
   import('../../components/screens/HabitsProSheet').then((m) => ({
     default: m.HabitsTrackerContent,
   }))
 );
-const RoutineBuilderContent = lazy(() =>
+const RoutineBuilderContent = lazyWithRetry(() =>
   import('../../components/screens/RoutineBuilderSheet').then((m) => ({
     default: m.RoutineBuilderContent,
   }))
 );
-const AnalyticsView = lazy(() =>
+const AnalyticsView = lazyWithRetry(() =>
   import('../../components/screens/AnalyticsView').then((m) => ({
     default: m.AnalyticsView,
   }))

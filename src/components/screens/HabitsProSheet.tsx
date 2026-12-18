@@ -272,14 +272,14 @@ export const HabitsTrackerContent: React.FC<HabitsTrackerContentProps> = ({
             />
             <p className="text-[10px] font-medium text-[#767894]">
               {preferredTime
-                ? 'Shows on your Today timeline as a calm Habit card.'
-                : 'Leave blank to show in your top Habits check-in bar.'}
+                ? "Shows up on today's plan as a daily habit."
+                : 'Leave blank to show in your top habits bar.'}
             </p>
           </div>
 
           <div className="rounded-xl bg-white border border-[#EAE6FA] px-3 py-2 space-y-2">
             <div>
-              <span className="block text-[11px] font-extrabold text-[#52546E] mb-1">Duration</span>
+              <span className="block text-[11px] font-extrabold text-[#52546E] mb-1">How long?</span>
               <div className="flex flex-wrap gap-1">
                 {DURATION_CHIPS.map((chip) => {
                   const active = durationMinutes === chip.minutes;
@@ -375,9 +375,9 @@ export const HabitsTrackerContent: React.FC<HabitsTrackerContentProps> = ({
       {habitStats.length === 0 ? (
         <div className="rounded-2xl bg-[#FAF9FF] border border-[#EAE7F8] p-5 text-center space-y-3">
           <div className="space-y-1">
-            <div className="text-sm font-extrabold text-[#1A1B2E]">Start your habit stack</div>
+            <div className="text-sm font-extrabold text-[#1A1B2E]">Pick your daily habits</div>
             <p className="text-xs text-[#6A6C89]">
-              Pick a habit tailored to your rhythm or add your own skill to practice over 7, 14, or 30 days.
+              Pick a habit that fits your day or add your own to practice over 7, 14, or 30 days.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-1.5">

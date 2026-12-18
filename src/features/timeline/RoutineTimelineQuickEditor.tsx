@@ -108,9 +108,6 @@ export const RoutineTimelineQuickEditor: React.FC<RoutineTimelineQuickEditorProp
       daysOfWeek: nextDays,
       dayOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
     });
-    if (exists && day === selectedDow) {
-      onDone();
-    }
   };
 
   const handleSkipOnlyThisDate = async () => {
@@ -168,7 +165,7 @@ export const RoutineTimelineQuickEditor: React.FC<RoutineTimelineQuickEditorProp
             />
           </label>
           <label className="space-y-1">
-            <span className="block text-[11px] font-bold text-[#5E607A]">Duration</span>
+            <span className="block text-[11px] font-bold text-[#5E607A]">How long?</span>
             <select
               aria-label="Routine duration"
               value={durationDraft}
@@ -235,6 +232,9 @@ export const RoutineTimelineQuickEditor: React.FC<RoutineTimelineQuickEditorProp
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px] font-bold text-[#5E607A]">
           <span>Repeat days (tap to toggle off any day)</span>
+          {!daysDraft.includes(selectedDow) && (
+            <span className="text-[#B86E14] font-extrabold">Off on {weekdayFull}s</span>
+          )}
         </div>
         <div className="grid grid-cols-7 gap-1">
           {DAY_PILLS.map((d) => {

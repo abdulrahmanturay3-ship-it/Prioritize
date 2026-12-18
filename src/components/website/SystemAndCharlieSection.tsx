@@ -32,7 +32,7 @@ const CHARLIE_ORBIT_PILLS: ReadonlyArray<{
     id: 'voice',
     label: 'Live Voice',
     mood: 'listening',
-    caption: 'Talk hands-free while commuting or making tea—Charlie slots your plan cleanly.',
+    caption: 'Talk hands-free while commuting or making tea—Charlie places your tasks neatly.',
     icon: AudioLines,
     positionClass: 'sm:top-2 sm:left-2',
   },
@@ -40,7 +40,7 @@ const CHARLIE_ORBIT_PILLS: ReadonlyArray<{
     id: 'habits',
     label: 'Habits',
     mood: 'celebrating',
-    caption: 'Protects daily craft blocks like singing, reading, or workouts right on your clock.',
+    caption: 'Saves time for daily habits like singing, reading, or workouts right on your clock.',
     icon: RotateCcw,
     positionClass: 'sm:top-2 sm:right-2',
   },
@@ -48,15 +48,15 @@ const CHARLIE_ORBIT_PILLS: ReadonlyArray<{
     id: 'checkins',
     label: 'Check-Ins',
     mood: 'empathy',
-    caption: 'Checks in gently only when a block is due—zero red overdue guilt.',
+    caption: 'Checks in gently when a task finishes—zero red overdue guilt.',
     icon: CheckSquare,
     positionClass: 'sm:bottom-2 sm:left-2',
   },
   {
     id: 'rebalance',
-    label: 'Auto-Rebalance',
+    label: '1-Tap Fix',
     mood: 'thinking',
-    caption: 'Slides flexible work forward smoothly in one tap while meals stay locked.',
+    caption: 'Moves extra tasks forward smoothly in one tap while meals stay safe.',
     icon: RefreshCw,
     positionClass: 'sm:bottom-2 sm:right-2',
   },
@@ -160,9 +160,9 @@ export const SystemAndCharlieSection: React.FC<SystemAndCharlieSectionProps> = (
             </p>
             <ul className="space-y-2.5 pt-1">
               {[
-                'Protect meals & sleep into realistic blocks',
-                'Voice-plan with Charlie Blue',
-                'Rebalance your day in one tap',
+                'Save time for meals and sleep first',
+                'Plan by voice with Charlie Blue',
+                'Fix a messy day in one tap',
               ].map((item) => (
                 <li
                   key={item}

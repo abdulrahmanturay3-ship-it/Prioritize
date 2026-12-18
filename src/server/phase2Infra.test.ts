@@ -16,6 +16,11 @@ import {
   getLiveReconnectDelayMs,
   shouldReconnectLiveVoice,
 } from '../domain/liveVoiceReconnect.ts';
+import {
+  attachPoolErrorHandler,
+  isTransientIdleDisconnectError,
+  resolveDatabaseConnectionConfig,
+} from '../db/index.ts';
 
 const VALID_PROD_ENV: NodeJS.ProcessEnv = {
   NODE_ENV: 'production',
@@ -319,3 +324,63 @@ describe('Phase 02 — Live Voice WebSocket Reconnect Policy', () => {
     assert.equal(getLiveReconnectDelayMs(10), 8000);
   });
 });
+
+describe('Phase 02 — PostgreSQL Pool Idle Disconnect Resilience', () => {
+  it('classifies expected scale-to-zero and proxy idle terminations as transient', () => {
+    assert.equal(
+      isTransientIdleDisconnectError(new Error('Connection terminated unexpectedly')),
+      true
+    );
+    assert.equal(
+      isTransientIdleDisconnectError(Object.assign(new Error('admin shutdown'), { code: '57P01' })),
+      true
+    );
+    assert.equal(
+      isTransientIdleDisconnectError(Object.assign(new Error('reset'), { code: 'ECONNRESET' })),
+      true
+    );
+    assert.equal(
+      isTransientIdleDisconnectError(Object.assign(new Error('password authentication failed'), { code: '28P01' })),
+      false
+    );
+  });
+
+  it('logs transient idle disconnects as recoverable info and real errors as error', () => {
+    const handlers: Array<(err: Error) => void> = [];
+    const fakePool = {
+      on(_event: string, listener: (err: Error) => void) {
+        handlers.push(listener);
+        return fakePool;
+      },
+    } as unknown as Parameters<typeof attachPoolErrorHandler>[0];
+
+    const infos: string[] = [];
+    const errors: string[] = [];
+    attachPoolErrorHandler(fakePool, {
+      info: (msg?: unknown) => infos.push(String(msg)),
+      error: (msg?: unknown) => errors.push(String(msg)),
+    });
+
+    assert.equal(handlers.length, 1);
+    handlers[0](new Error('Connection terminated unexpectedly'));
+    assert.equal(infos.length, 1);
+    assert.equal(errors.length, 0);
+    assert.ok(infos[0].includes('db_pool_idle_client_recycled'));
+
+    handlers[0](Object.assign(new Error('password authentication failed'), { code: '28P01' }));
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes('db_pool_idle_client_error'));
+  });
+
+  it('defaults idleTimeoutMillis to 15s for scale-to-zero safety while honoring overrides', () => {
+    const defaultCfg = resolveDatabaseConnectionConfig(VALID_PROD_ENV);
+    assert.equal(defaultCfg.idleTimeoutMillis, 15_000);
+
+    const customCfg = resolveDatabaseConnectionConfig({
+      ...VALID_PROD_ENV,
+      SQL_POOL_IDLE_TIMEOUT_MS: '25000',
+    });
+    assert.equal(customCfg.idleTimeoutMillis, 25_000);
+  });
+});
+

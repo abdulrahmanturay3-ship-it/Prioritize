@@ -1,40 +1,49 @@
 /**
  * Non-blocking chunk prefetchers for Prioritize's lazy-loaded screens and Charlie Blue Hub tabs.
- * Prefetching during idle time (and on pointer intent) eliminates abrupt pauses when switching
- * between Routines, Habits, Insights, Calendar, Inbox, Settings, Quick Capture, and Task Detail.
+ * Prefetching in calm staggered waves after first paint settles keeps startup fast while
+ * making subsequent taps on Capture, Task Detail, Calendar, Waiting List, Settings, and Charlie instant.
  */
 
 let charlieHubPrefetched = false;
 let workspaceTabsPrefetched = false;
 let sheetsPrefetched = false;
 
+const safePrefetch = (importer: () => Promise<unknown>): void => {
+  void importer().catch(() => {
+    // Background prefetch failures are non-fatal; interactive loads use lazyWithRetry.
+  });
+};
+
 export function prefetchCharlieHub(): void {
   if (charlieHubPrefetched) return;
   charlieHubPrefetched = true;
-  void import('../components/JarvisCommandSheet');
-  void import('../components/screens/HabitsProSheet');
-  void import('../components/screens/RoutineBuilderSheet');
-  void import('../components/screens/AnalyticsView');
+  safePrefetch(() => import('../features/charlie/CharlieLayer'));
+  safePrefetch(() => import('../components/JarvisCommandSheet'));
+  safePrefetch(() => import('../components/screens/HabitsProSheet'));
+  safePrefetch(() => import('../components/screens/RoutineBuilderSheet'));
+  safePrefetch(() => import('../components/screens/AnalyticsView'));
 }
 
 export function prefetchWorkspaceTabs(): void {
   if (workspaceTabsPrefetched) return;
   workspaceTabsPrefetched = true;
-  void import('../components/screens/CalendarView');
-  void import('../components/screens/UpcomingView');
-  void import('../components/screens/ProfileView');
+  safePrefetch(() => import('../components/screens/CalendarView'));
+  safePrefetch(() => import('../components/screens/UpcomingView'));
+  safePrefetch(() => import('../components/screens/ProfileView'));
 }
 
 export function prefetchCoreSheets(): void {
   if (sheetsPrefetched) return;
   sheetsPrefetched = true;
-  void import('../components/screens/QuickCaptureSheet');
-  void import('../components/screens/TaskDetailSheet');
+  safePrefetch(() => import('../features/settings/AppSheetsLayer'));
+  safePrefetch(() => import('../features/focus/FocusOverlays'));
+  safePrefetch(() => import('../components/screens/QuickCaptureSheet'));
+  safePrefetch(() => import('../components/screens/TaskDetailSheet'));
 }
 
 /**
- * Schedules background prefetching only after initial paint settles, so startup
- * performance stays fast while subsequent taps feel 0ms instant.
+ * Schedules staggered background prefetching only after initial paint settles, so startup
+ * performance and first user interactions stay snappy on slower devices and networks.
  */
 export function scheduleIdlePrefetch(): () => void {
   if (typeof window === 'undefined') return () => {};
@@ -52,10 +61,22 @@ export function scheduleIdlePrefetch(): () => void {
     return () => {};
   }
 
-  const run = () => {
+  let cancelled = false;
+  const timers: number[] = [];
+
+  const startStaggeredWaves = () => {
+    if (cancelled) return;
     prefetchCoreSheets();
-    prefetchWorkspaceTabs();
-    prefetchCharlieHub();
+    timers.push(
+      window.setTimeout(() => {
+        if (!cancelled) prefetchWorkspaceTabs();
+      }, 1400)
+    );
+    timers.push(
+      window.setTimeout(() => {
+        if (!cancelled) prefetchCharlieHub();
+      }, 2800)
+    );
   };
 
   const idleWindow = window as Window & {
@@ -63,13 +84,19 @@ export function scheduleIdlePrefetch(): () => void {
     cancelIdleCallback?: (id: number) => void;
   };
 
+  let idleId: number | null = null;
+  let bootTimer: number | null = null;
+
   if (typeof idleWindow.requestIdleCallback === 'function') {
-    const idleId = idleWindow.requestIdleCallback(run, { timeout: 1800 });
-    return () => {
-      idleWindow.cancelIdleCallback?.(idleId);
-    };
+    idleId = idleWindow.requestIdleCallback(startStaggeredWaves, { timeout: 1800 });
+  } else {
+    bootTimer = window.setTimeout(startStaggeredWaves, 900);
   }
 
-  const timer = window.setTimeout(run, 900);
-  return () => window.clearTimeout(timer);
+  return () => {
+    cancelled = true;
+    if (idleId !== null) idleWindow.cancelIdleCallback?.(idleId);
+    if (bootTimer !== null) window.clearTimeout(bootTimer);
+    for (const id of timers) window.clearTimeout(id);
+  };
 }

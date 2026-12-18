@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { toast } from 'sonner';
 import { StartPingModal } from '../../components/StartPingModal';
 import {
@@ -17,27 +17,31 @@ interface FocusOverlaysProps {
 
 export const FocusOverlays: React.FC<FocusOverlaysProps> = ({ app }) => {
   const workspace = app.workspace;
-  if (!workspace) return null;
+  const activeAlarm = app.activeAlarm;
+  const activeAlarmBlockId = activeAlarm?.blockId ?? null;
+  const activeAlarmStartMs = activeAlarm?.blockStartMs ?? null;
 
-  const nextExecutionSlot: TimeUpNextSlotPreview | null = app.activeAlarm
-    ? (() => {
-        const candidate = app.todayExecutionSlots.find(
-          (s) =>
-            (s.itemType ?? 'task') === 'task' &&
-            !s.isCompleted &&
-            s.blockId !== app.activeAlarm!.blockId &&
-            s.startMs >= (app.activeAlarm!.blockStartMs ?? app.nowMs)
-        );
-        return candidate
-          ? {
-              title: candidate.title,
-              startMs: candidate.startMs,
-              blockId: candidate.blockId,
-              routineId: candidate.routineId,
-            }
-          : null;
-      })()
-    : null;
+  const nextExecutionSlot = useMemo<TimeUpNextSlotPreview | null>(() => {
+    if (!activeAlarmBlockId) return null;
+    const minStartMs = activeAlarmStartMs ?? 0;
+    const candidate = app.todayExecutionSlots.find(
+      (s) =>
+        (s.itemType ?? 'task') === 'task' &&
+        !s.isCompleted &&
+        s.blockId !== activeAlarmBlockId &&
+        s.startMs >= minStartMs
+    );
+    return candidate
+      ? {
+          title: candidate.title,
+          startMs: candidate.startMs,
+          blockId: candidate.blockId,
+          routineId: candidate.routineId,
+        }
+      : null;
+  }, [activeAlarmBlockId, activeAlarmStartMs, app.todayExecutionSlots]);
+
+  if (!workspace) return null;
 
   return (
     <>
@@ -47,6 +51,7 @@ export const FocusOverlays: React.FC<FocusOverlaysProps> = ({ app }) => {
         alarmVibrate={workspace.user.alarmVibrate !== false}
         onAcknowledgeStart={(ping) => {
           app.dismissedStartKeysRef.current.add(ping.slotKey);
+          app.persistExecutionSession();
           app.setActiveStartPing(null);
           if (ping.itemType === 'anchor') {
             toast.info(`${ping.title} reminder dismissed`);
@@ -56,6 +61,7 @@ export const FocusOverlays: React.FC<FocusOverlaysProps> = ({ app }) => {
         }}
         onStartNow={(ping) => {
           app.dismissedStartKeysRef.current.add(ping.slotKey);
+          app.persistExecutionSession();
           app.setActiveStartPing(null);
           // Anchors and lifestyle routines NEVER launch the Focus Timer
           if (ping.itemType === 'anchor' || ping.itemType === 'routine') {
@@ -98,17 +104,20 @@ export const FocusOverlays: React.FC<FocusOverlaysProps> = ({ app }) => {
         onSnooze={(ping, minutes) => {
           const snoozeKey = ping.mode === 'END' ? `end:${ping.slotKey}` : ping.slotKey;
           app.snoozedUntilRef.current.set(snoozeKey, app.nowMs + minutes * MS_PER_MIN);
+          app.persistExecutionSession();
           app.setActiveStartPing(null);
           toast.info(`Snoozed "${ping.title}" for ${minutes}m`);
         }}
         onSkip={(ping) => {
           app.dismissedStartKeysRef.current.add(ping.slotKey);
           app.dismissedEndKeysRef.current.add(ping.slotKey);
+          app.persistExecutionSession();
           app.setActiveStartPing(null);
         }}
         onMarkMissed={(ping, reason, customNote) => {
           app.dismissedStartKeysRef.current.add(ping.slotKey);
           app.dismissedEndKeysRef.current.add(ping.slotKey);
+          app.persistExecutionSession();
           app.setActiveStartPing(null);
           if (reason || customNote) {
             app.handleRecordMissedReason({
@@ -139,6 +148,7 @@ export const FocusOverlays: React.FC<FocusOverlaysProps> = ({ app }) => {
         onMarkDone={(ping) => {
           app.dismissedStartKeysRef.current.add(ping.slotKey);
           app.dismissedEndKeysRef.current.add(ping.slotKey);
+          app.persistExecutionSession();
           app.setActiveStartPing(null);
           if (ping.blockId) {
             const blk = workspace.blocks.find((b) => b.id === ping.blockId);
@@ -170,6 +180,9 @@ export const FocusOverlays: React.FC<FocusOverlaysProps> = ({ app }) => {
             ? () => {
                 if (!app.activeAlarm) return;
                 const finished = app.activeAlarm;
+                app.dismissedStartKeysRef.current.add(`block:${finished.blockId}`);
+                app.dismissedEndKeysRef.current.add(`block:${finished.blockId}`);
+                app.persistExecutionSession();
                 app.setActiveAlarm(null);
                 void app.handleCompleteBlock(finished.blockId, finished.taskId, {
                   autoStartNext: true,
@@ -187,7 +200,14 @@ export const FocusOverlays: React.FC<FocusOverlaysProps> = ({ app }) => {
         }
         onSnooze={app.handleSnoozeAlarm}
         onSubmitReflection={app.handleSubmitAlarmReflection}
-        onDismiss={() => app.setActiveAlarm(null)}
+        onDismiss={() => {
+          if (app.activeAlarm) {
+            app.dismissedStartKeysRef.current.add(`block:${app.activeAlarm.blockId}`);
+            app.dismissedEndKeysRef.current.add(`block:${app.activeAlarm.blockId}`);
+            app.persistExecutionSession();
+          }
+          app.setActiveAlarm(null);
+        }}
       />
 
       <CompletionCelebrationOverlay

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, Bell, BellRing, Check, Clock, Moon, Play, Sunrise, Volume2, VolumeX, X } from 'lucide-react';
@@ -59,6 +59,11 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
   const [endStep, setEndStep] = useState<'ASK' | 'WHY'>('ASK');
   const [missedReason, setMissedReason] = useState<string>(MISSED_CHECKIN_REASONS[0].label);
   const [missedNote, setMissedNote] = useState('');
+  const backdropPointerDownRef = useRef(false);
+
+  const pingRef = useRef(ping);
+  pingRef.current = ping;
+  const pingKey = ping ? `${ping.slotKey}:${ping.mode ?? 'START'}:${ping.startMs}` : null;
 
   const isAnchorPing = ping?.itemType === 'anchor';
   const isEndBanking = !isAnchorPing && ping?.mode === 'END';
@@ -68,7 +73,8 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
     setMissedReason(MISSED_CHECKIN_REASONS[0].label);
     setMissedNote('');
 
-    if (!ping) {
+    const activePing = pingRef.current;
+    if (!pingKey || !activePing) {
       stopRepeatingAlarm();
       setIsGentleInAppPing(false);
       return;
@@ -77,7 +83,7 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
     const isInsideApp =
       typeof document !== 'undefined' && document.visibilityState === 'visible';
 
-    if (ping.itemType === 'anchor') {
+    if (activePing.itemType === 'anchor') {
       // Day Anchors (Wake Up & Wind Down & Sleep) ONLY trigger a gentle, dismissible Reminder Ping
       stopRepeatingAlarm();
       setIsGentleInAppPing(true);
@@ -85,8 +91,8 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
       playHeadsUpChime(alarmVibrate);
       if (!isInsideApp) {
         sendLocalBrowserNotification(
-          `${formatTimeShort(ping.startMs)} · ${ping.title}`,
-          'Day boundary reminder.'
+          `${formatTimeShort(activePing.startMs)} · ${activePing.title}`,
+          'Daily time reminder.'
         );
       }
       return () => {
@@ -94,7 +100,7 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
       };
     }
 
-    if (ping.mode === 'END') {
+    if (activePing.mode === 'END') {
       if (isInsideApp) {
         stopRepeatingAlarm();
         setIsGentleInAppPing(true);
@@ -105,8 +111,8 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
         setMuted(false);
         startRepeatingAlarm('TIME_UP', alarmSound, alarmVibrate);
         sendLocalBrowserNotification(
-          `Time finished: ${ping.title}`,
-          `Did you finish "${ping.title}"? Tap to check in.`
+          `Time's up: ${activePing.title}`,
+          `Did you finish "${activePing.title}"? Tap to let us know.`
         );
       }
     } else {
@@ -116,8 +122,8 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
       startRepeatingAlarm('START_PING', alarmSound, alarmVibrate);
       if (!isInsideApp) {
         sendLocalBrowserNotification(
-          `Starting now: ${ping.title}`,
-          `${formatTimeShort(ping.startMs)} - ${formatTimeShort(ping.endMs)} · Your scheduled block has started.`
+          `Starting now: ${activePing.title}`,
+          `${formatTimeShort(activePing.startMs)} - ${formatTimeShort(activePing.endMs)} · Time to start this task.`
         );
       }
     }
@@ -125,11 +131,23 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
     return () => {
       stopRepeatingAlarm();
     };
-  }, [ping, alarmSound, alarmVibrate]);
+  }, [pingKey, alarmSound, alarmVibrate]);
 
   const meta = ping ? ROUTINE_CATEGORY_META[ping.category] ?? ROUTINE_CATEGORY_META.DEEP_WORK : null;
   const isWakeStyle = Boolean(ping && /\bwake|alarm|morning\b/i.test(ping.title));
   const isSleepStyle = Boolean(ping && /\bsleep|bedtime|wind\s*down\b/i.test(ping.title));
+
+  const handleBackdropDismiss = () => {
+    if (!ping) return;
+    stopRepeatingAlarm();
+    if (isEndBanking) {
+      onSnooze(ping, 10);
+    } else if (onAcknowledgeStart) {
+      onAcknowledgeStart(ping);
+    } else {
+      onSkip(ping);
+    }
+  };
 
   const modalNode = (
     <AnimatePresence>
@@ -138,6 +156,15 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          onPointerDown={(e) => {
+            backdropPointerDownRef.current = e.target === e.currentTarget;
+          }}
+          onClick={(e) => {
+            if (backdropPointerDownRef.current && e.target === e.currentTarget) {
+              handleBackdropDismiss();
+            }
+            backdropPointerDownRef.current = false;
+          }}
           className={`${
             portalContainer ? 'absolute' : 'fixed'
           } inset-0 z-[65] pointer-events-auto flex items-end sm:items-center justify-center bg-[#141528]/78 backdrop-blur-sm p-3`}
@@ -160,13 +187,13 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
                     className="w-2 h-2 rounded-full"
                     style={{ backgroundColor: isAnchorPing ? '#FBC94A' : meta.color }}
                   />
-                  <span>{isAnchorPing ? 'Day Anchor' : meta.label}</span>
+                  <span>{isAnchorPing ? 'Daily Time' : meta.label}</span>
                 </span>
 
                 {isGentleInAppPing ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-white/18 px-2.5 py-1 text-[10px] font-extrabold text-white">
                     <Bell className="w-3 h-3" />
-                    <span>{isAnchorPing ? 'Reminder ping' : 'Gentle ping'}</span>
+                    <span>{isAnchorPing ? 'Reminder' : 'Soft chime'}</span>
                   </span>
                 ) : (
                   <button
@@ -224,20 +251,20 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
               <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#FBC94A]">
                 {isAnchorPing
                   ? isSleepStyle
-                    ? 'Evening Boundary · Reminder Ping'
-                    : 'Morning Boundary · Reminder Ping'
+                    ? 'Wind-Down Reminder'
+                    : 'Wake-Up Reminder'
                   : isEndBanking
-                    ? 'Time Finished · Quick Check-In'
+                    ? "Time's Up · Did You Finish?"
                     : isWakeStyle
-                      ? 'Morning Focus Ping'
-                      : 'Focus Ping · Running Now'}
+                      ? 'Morning Reminder'
+                      : 'Time to Start'}
               </div>
               <h2 className="text-2xl font-extrabold tracking-tight mt-1 leading-tight">
                 {ping.title}
               </h2>
               <p className="text-xs font-semibold text-white/85 mt-1.5 tabular-nums">
                 {isAnchorPing
-                  ? `${formatTimeShort(ping.startMs)} · ${isSleepStyle ? 'Day end' : 'Day start'}`
+                  ? `${formatTimeShort(ping.startMs)} · ${isSleepStyle ? 'End of day' : 'Start of day'}`
                   : `${formatTimeShort(ping.startMs)} - ${formatTimeShort(ping.endMs)} · ${formatDurationHuman(ping.durationMinutes)}`}
               </p>
             </div>
@@ -259,8 +286,8 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
                 <>
                   <p className="text-xs text-[#5E607A] text-center font-medium leading-relaxed">
                     {isSleepStyle
-                      ? 'Time to wrap up your day calmly. No timers or task check-ins needed.'
-                      : 'Good morning — your day boundary is here. Your timeline is ready whenever you are.'}
+                      ? 'Time to wrap up your day calmly. No timers or reminders needed.'
+                      : 'Good morning — your day is ready whenever you are.'}
                   </p>
 
                   <button
@@ -414,8 +441,8 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
                 <>
                   <p className="text-xs text-[#5E607A] text-center font-medium leading-relaxed">
                     {isWakeStyle
-                      ? 'Your morning timeline is running automatically now. Acknowledge to silence this in-app focus ping.'
-                      : 'It is time — this block has started on your timeline.'}
+                      ? 'Your morning plan has started. Tap below to turn off this reminder.'
+                      : 'It is time to start this task.'}
                   </p>
 
                   {/* Primary: Acknowledge alarm and let timeline keep auto-running */}
@@ -432,7 +459,7 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
                     className="w-full min-h-[52px] rounded-2xl bg-[#FBC94A] hover:bg-[#F5BE32] active:scale-[0.98] text-[#1A1B2E] border-b-[3px] border-[#D49D1F] text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
                   >
                     <Check className="w-4 h-4" strokeWidth={2.8} />
-                    <span>{isWakeStyle ? 'I am awake · Keep running' : 'Got it · Keep running'}</span>
+                    <span>{isWakeStyle ? 'I am awake · Keep going' : 'Got it · Keep going'}</span>
                   </button>
 
                   <div className="grid grid-cols-2 gap-2">
@@ -445,7 +472,7 @@ export const StartPingModal: React.FC<StartPingModalProps> = ({
                       className="min-h-[44px] rounded-2xl bg-[#ECE9FF] hover:bg-[#DFDAFF] text-[#4332C8] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>Open Focus View</span>
+                      <span>Open Focus Timer</span>
                     </button>
 
                     <button

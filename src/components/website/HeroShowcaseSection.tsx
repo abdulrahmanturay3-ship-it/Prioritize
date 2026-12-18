@@ -326,9 +326,9 @@ export const HeroShowcaseSection: React.FC<HeroShowcaseSectionProps> = ({
             <div className="relative pr-6 sm:pr-10 pb-3">
               {desktopShotFailed ? (
                 <div className="aspect-[16/10] rounded-2xl bg-[#F4F2FE] border border-indigo-950/10 p-6 flex flex-col justify-center">
-                  <div className="text-sm font-extrabold text-[#151628]">Prioritize Desktop Timeline</div>
+                  <div className="text-sm font-extrabold text-[#151628]">Prioritize Desktop Plan</div>
                   <p className="text-xs text-[#4A4C66] mt-1">
-                    Visual day timeline, Inbox Queue, and real-time open capacity.
+                    Visual daily plan, waiting list, and live free time.
                   </p>
                 </div>
               ) : (
@@ -348,7 +348,7 @@ export const HeroShowcaseSection: React.FC<HeroShowcaseSectionProps> = ({
                 aria-label="Live focus session countdown preview"
                 className="absolute -bottom-1 left-3 z-20 rounded-full bg-white/95 border border-indigo-950/10 px-3 py-1 shadow-[0_8px_20px_rgba(21,22,40,0.1)] flex items-center gap-2 text-[11px]"
               >
-                <span className="font-semibold text-[#4A4C66]">Focus block</span>
+                <span className="font-semibold text-[#4A4C66]">Focus timer</span>
                 <span className="font-['JetBrains_Mono'] font-bold text-[#4B3CD6] tabular-nums">
                   {formatCountdownClock(countdownSeconds)}
                 </span>

@@ -23,6 +23,15 @@ test('getContextualAuthCopy tailors psychological messaging per Promise Land tri
   const future = getContextualAuthCopy('schedule_future', 'Alex');
   assert.match(future.title, /tomorrow/i);
   assert.match(future.subtitle, /Alex,/);
+
+  const momentum = getContextualAuthCopy('first_momentum', 'Alex');
+  assert.match(momentum.title, /Alex/);
+  assert.match(momentum.badgeText, /momentum/i);
+  assert.match(momentum.dismissLabel, /this device/i);
+
+  const reminders = getContextualAuthCopy('reminders', 'Alex');
+  assert.match(reminders.title, /reminders/i);
+  assert.match(reminders.subtitle, /Alex,/);
 });
 
 test('buildImmediateRhythmProposal proposes shifting daily rhythm when actual time differs by >= 30m', () => {

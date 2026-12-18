@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import {
   BarChart3,
   Check,
@@ -401,12 +401,15 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
     { id: 'insights', label: 'Insights', icon: BarChart3 },
   ];
 
-  const prevTabRef = useRef<CharlieHubTab>(currentTab);
   const tabOrder: readonly CharlieHubTab[] = ['talk', 'habits', 'routines', 'insights'];
-  const tabDirection =
-    tabOrder.indexOf(currentTab) >= tabOrder.indexOf(prevTabRef.current) ? 1 : -1;
+  const [visitedTabs, setVisitedTabs] = useState<Set<CharlieHubTab>>(() => new Set([currentTab]));
   useEffect(() => {
-    prevTabRef.current = currentTab;
+    setVisitedTabs((prev) => {
+      if (prev.has(currentTab)) return prev;
+      const next = new Set(prev);
+      next.add(currentTab);
+      return next;
+    });
   }, [currentTab]);
 
   return (
@@ -523,23 +526,32 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
           </div>
         )}
 
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={currentTab}
-            initial={{ opacity: 0, x: tabDirection * 18 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: tabDirection * -14 }}
-            transition={{ duration: 0.16, ease: EASE_PREMIUM }}
-            className="space-y-3"
-          >
-            {currentTab === 'habits' && habitsTabContent ? (
-              <div data-testid="charlie-panel-habits">{habitsTabContent}</div>
-            ) : currentTab === 'routines' && routinesTabContent ? (
-              <div data-testid="charlie-panel-routines">{routinesTabContent}</div>
-            ) : currentTab === 'insights' && insightsTabContent ? (
-              <div data-testid="charlie-panel-insights">{insightsTabContent}</div>
-            ) : (
-            <>
+        <div className="space-y-3">
+          {habitsTabContent && (visitedTabs.has('habits') || currentTab === 'habits') && (
+            <div
+              data-testid="charlie-panel-habits"
+              className={currentTab === 'habits' ? 'space-y-3' : 'hidden'}
+            >
+              {habitsTabContent}
+            </div>
+          )}
+          {routinesTabContent && (visitedTabs.has('routines') || currentTab === 'routines') && (
+            <div
+              data-testid="charlie-panel-routines"
+              className={currentTab === 'routines' ? 'space-y-3' : 'hidden'}
+            >
+              {routinesTabContent}
+            </div>
+          )}
+          {insightsTabContent && (visitedTabs.has('insights') || currentTab === 'insights') && (
+            <div
+              data-testid="charlie-panel-insights"
+              className={currentTab === 'insights' ? 'space-y-3' : 'hidden'}
+            >
+              {insightsTabContent}
+            </div>
+          )}
+          <div className={currentTab === 'talk' || !hasHubTabs ? 'space-y-3' : 'hidden'}>
         {/* Interactive Charlie Blue + 1-Tap Live Voice Launch Bar */}
         <div
           data-testid="charlie-chat-header"
@@ -840,10 +852,8 @@ export const JarvisCommandSheet: React.FC<JarvisCommandSheetProps> = ({
 
           <div ref={scrollEndRef} />
         </div>
-        </>
-        )}
-          </motion.div>
-        </AnimatePresence>
+          </div>
+        </div>
       </div>
     </BottomSheet>
   );

@@ -106,7 +106,9 @@ export function resolveDatabaseConnectionConfig(
 
   const defaultMax = isProduction ? 5 : 10;
   const max = parseOptionalPositiveInt(env.SQL_POOL_MAX, defaultMax, 1, 50);
-  const idleTimeoutMillis = parseOptionalPositiveInt(env.SQL_POOL_IDLE_TIMEOUT_MS, 30_000, 1000, 300_000);
+  // Keep idle timeout short enough to recycle sockets gracefully before scale-to-zero
+  // Cloud SQL or NAT/proxy gateways terminate idle TCP connections abruptly.
+  const idleTimeoutMillis = parseOptionalPositiveInt(env.SQL_POOL_IDLE_TIMEOUT_MS, 15_000, 1000, 300_000);
   const connectionTimeoutMillis = parseOptionalPositiveInt(
     env.SQL_CONNECT_TIMEOUT_MS,
     10_000,
@@ -129,6 +131,76 @@ export function resolveDatabaseConnectionConfig(
   };
 }
 
+const TRANSIENT_IDLE_DISCONNECT_CODES = new Set([
+  '57P01', // admin_shutdown (e.g., Cloud SQL scale-to-zero / maintenance)
+  '57P02', // crash_shutdown
+  '57P03', // cannot_connect_now
+  '08006', // connection_failure
+  '08003', // connection_does_not_exist
+  'ECONNRESET',
+  'EPIPE',
+  'ETIMEDOUT',
+  'ECONNABORTED',
+]);
+
+const TRANSIENT_IDLE_DISCONNECT_MESSAGES = [
+  'connection terminated unexpectedly',
+  'connection terminated',
+  'server closed the connection unexpectedly',
+  'socket hang up',
+  'client has encountered a connection error and is not queryable',
+  'read econnreset',
+];
+
+/**
+ * Identifies benign idle-socket terminations emitted by pg.Pool when Cloud SQL
+ * (such as Developer edition scale-to-zero) or an intermediary proxy closes an
+ * inactive backend connection. pg.Pool automatically evicts the dead client and
+ * establishes a fresh connection on the next query.
+ */
+export function isTransientIdleDisconnectError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const candidate = err as { code?: unknown; message?: unknown };
+  const code = typeof candidate.code === 'string' ? candidate.code.trim().toUpperCase() : '';
+  if (code && TRANSIENT_IDLE_DISCONNECT_CODES.has(code)) {
+    return true;
+  }
+  const message = typeof candidate.message === 'string' ? candidate.message.toLowerCase() : '';
+  return TRANSIENT_IDLE_DISCONNECT_MESSAGES.some((pattern) => message.includes(pattern));
+}
+
+export function attachPoolErrorHandler(
+  pgPool: Pick<Pool, 'on'>,
+  logger: Pick<Console, 'info' | 'error'> = console
+): void {
+  pgPool.on('error', (err) => {
+    const code = (err as { code?: string })?.code ?? 'unknown';
+    const message = err instanceof Error ? err.message : String(err);
+
+    if (isTransientIdleDisconnectError(err)) {
+      logger.info(
+        JSON.stringify({
+          level: 'info',
+          event: 'db_pool_idle_client_recycled',
+          recoverable: true,
+          code,
+          message,
+        })
+      );
+      return;
+    }
+
+    logger.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'db_pool_idle_client_error',
+        code,
+        message,
+      })
+    );
+  });
+}
+
 declare global {
   var _postgresPool: Pool | undefined;
 }
@@ -148,18 +220,11 @@ export function createPoolFromEnv(
     max: cfg.max,
     idleTimeoutMillis: cfg.idleTimeoutMillis,
     connectionTimeoutMillis: cfg.connectionTimeoutMillis,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
   });
 
-  pgPool.on('error', (err) => {
-    console.error(
-      JSON.stringify({
-        level: 'error',
-        event: 'db_pool_idle_client_error',
-        code: (err as { code?: string })?.code ?? 'unknown',
-        message: err.message,
-      })
-    );
-  });
+  attachPoolErrorHandler(pgPool);
 
   return pgPool;
 }
@@ -177,18 +242,12 @@ export const createPool = () => {
         password: process.env.SQL_PASSWORD,
         database: process.env.SQL_DB_NAME,
         max: 5,
-        idleTimeoutMillis: 30_000,
+        idleTimeoutMillis: 15_000,
         connectionTimeoutMillis: 10_000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10_000,
       });
-      global._postgresPool.on('error', (err) => {
-        console.error(
-          JSON.stringify({
-            level: 'error',
-            event: 'db_pool_idle_client_error',
-            code: (err as { code?: string })?.code ?? 'unknown',
-          })
-        );
-      });
+      attachPoolErrorHandler(global._postgresPool);
     }
   }
   return global._postgresPool;

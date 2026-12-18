@@ -135,16 +135,30 @@ export function useDevicePhysics(options: UseDevicePhysicsOptions): DevicePhysic
 
   useEffect(() => {
     if (typeof window === 'undefined' || sensorPermission !== 'granted' || !enableTilt) {
-      setTilt({ rotateX: 0, rotateY: 0 });
+      setTilt((prev) => (prev.rotateX === 0 && prev.rotateY === 0 ? prev : { rotateX: 0, rotateY: 0 }));
       return;
     }
 
+    let lastUpdateAt = 0;
+    let lastTilt: TiltAngles = { rotateX: 0, rotateY: 0 };
+
     const handleOrientation = (event: DeviceOrientationEvent) => {
       if (event.beta == null || event.gamma == null) return;
+      const now = Date.now();
+      if (now - lastUpdateAt < 150) return;
       // Neutral holding angle is around beta = 45 deg
       const rawX = (event.beta - 45) * 0.14;
       const rawY = event.gamma * 0.18;
-      setTilt(clampTiltAngles(rawX, rawY, 6));
+      const next = clampTiltAngles(rawX, rawY, 6);
+      if (
+        Math.abs(next.rotateX - lastTilt.rotateX) < 0.25 &&
+        Math.abs(next.rotateY - lastTilt.rotateY) < 0.25
+      ) {
+        return;
+      }
+      lastUpdateAt = now;
+      lastTilt = next;
+      setTilt(next);
     };
 
     window.addEventListener('deviceorientation', handleOrientation);

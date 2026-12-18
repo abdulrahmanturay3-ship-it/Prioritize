@@ -5,42 +5,47 @@ import {
   type PersonalIdentityProfile,
 } from './userProfile';
 
+import { STORAGE_KEYS } from './storageKeys';
+
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
 }
 
-export const ACTIVE_ACCOUNT_UID_KEY = 'prioritize_active_account_uid_v1';
+export const ACTIVE_ACCOUNT_UID_KEY = STORAGE_KEYS.ACTIVE_ACCOUNT_UID;
 
 /**
  * Exhaustive list of every browser storage key that holds user-specific data.
  * Whenever a user signs out, deletes their account, or switches to a different UID,
  * ALL of these keys are purged so Account B can NEVER see Account A's avatar,
- * bio, tasks, memories, feedback, or queued offline mutations.
+ * bio, tasks, memories, feedback, tour state, or queued offline mutations.
  *
  * Intentionally excludes purely device-level UI preferences (theme, sound toggle).
  */
 export const USER_SCOPED_LOCAL_STORAGE_KEYS: readonly string[] = [
-  'prioritize_local_workspace_v1',
-  'prioritize_personal_identity_v1',
-  'prioritize_execution_learning_v1',
-  'prioritize_task_meta_v1',
-  'prioritize_memory_v1',
-  'prioritize_completed_events_v1',
-  'prioritize_missed_routines_v1',
-  'prioritize_missed_events_v1',
-  'prioritize_active_focus_session_v1',
-  'prioritize_offline_queue_v1',
-  'prioritize_routine_prep_steps_v1',
-  'prioritize_routine_rules_v1',
-  'prioritize_adaptive_rhythm_v1',
+  STORAGE_KEYS.LOCAL_WORKSPACE,
+  STORAGE_KEYS.PERSONAL_IDENTITY,
+  STORAGE_KEYS.EXECUTION_LEARNING,
+  STORAGE_KEYS.TASK_META,
+  STORAGE_KEYS.MEMORY,
+  STORAGE_KEYS.COMPLETED_EVENTS,
+  STORAGE_KEYS.MISSED_ROUTINES,
+  STORAGE_KEYS.MISSED_EVENTS,
+  STORAGE_KEYS.ACTIVE_FOCUS_SESSION,
+  STORAGE_KEYS.OFFLINE_QUEUE,
+  STORAGE_KEYS.ROUTINE_PREP_STEPS,
+  STORAGE_KEYS.ROUTINE_RULES,
+  STORAGE_KEYS.ADAPTIVE_RHYTHM,
+  STORAGE_KEYS.CHARLIE_TOUR_DONE,
+  STORAGE_KEYS.CHARLIE_TAP_HINT_SEEN,
 ];
 
 export const USER_SCOPED_SESSION_STORAGE_KEYS: readonly string[] = [
-  'prioritize_onboarding_draft_v1',
-  'prioritize_onboarding_draft_v2',
-  'prioritize_completed_events_v1',
+  STORAGE_KEYS.ONBOARDING_DRAFT_V1,
+  STORAGE_KEYS.ONBOARDING_DRAFT_V2,
+  STORAGE_KEYS.COMPLETED_EVENTS,
+  STORAGE_KEYS.GUEST_MOMENTUM_PROMPTED,
 ];
 
 function getSafeLocalStorage(override?: StorageLike | null): StorageLike | null {

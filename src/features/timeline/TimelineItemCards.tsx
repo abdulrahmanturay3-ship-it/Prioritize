@@ -246,7 +246,7 @@ export const LifestyleRoutineCard: React.FC<LifestyleRoutineCardProps> = ({
                 triggerHaptic('success');
                 onToggleEnjoyed();
               }}
-              className="min-h-[34px] px-3.5 rounded-xl bg-[#FBC94A] hover:bg-[#F5BE32] text-[#1A1B2E] border-b-2 border-[#D49D1F] text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap shadow-xs transition cursor-pointer"
+              className="min-h-[38px] px-3.5 rounded-xl bg-[#FBC94A] hover:bg-[#F5BE32] text-[#1A1B2E] border-b-2 border-[#D49D1F] text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap shadow-xs transition cursor-pointer"
             >
               <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={3} />
               <span>Done</span>
@@ -346,7 +346,7 @@ export const LifestyleRoutineCard: React.FC<LifestyleRoutineCardProps> = ({
             triggerHaptic('success');
             onToggleEnjoyed();
           }}
-          className={`min-h-[34px] px-2.5 sm:px-3 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition cursor-pointer ${
+          className={`min-h-[38px] px-3 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition cursor-pointer ${
             isEnjoyed
               ? 'bg-[#1E7A4F] border-[#1E7A4F] text-white shadow-2xs'
               : palette.toggleIdle

@@ -1,23 +1,24 @@
-import React, { Component, Suspense, lazy, useEffect, type ErrorInfo, type ReactNode } from 'react';
+import React, { Component, Suspense, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { AppShell } from '../../components/AppShell';
 import { FocusMiniBar } from '../../components/FocusMiniBar';
+import { CharlieTimelineCompanion } from '../../components/charlie/CharlieTimelineCompanion';
 import type { PrioritizeAppController } from '../../hooks/usePrioritizeApp';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
 import { scheduleIdlePrefetch } from '../../lib/routePrefetch';
 
-const FocusView = lazy(() =>
+import { ScheduleView } from '../../components/screens/ScheduleView';
+
+const FocusView = lazyWithRetry(() =>
   import('../../components/screens/FocusView').then((m) => ({ default: m.FocusView }))
 );
-const ScheduleView = lazy(() =>
-  import('../../components/screens/ScheduleView').then((m) => ({ default: m.ScheduleView }))
-);
-const CalendarView = lazy(() =>
+const CalendarView = lazyWithRetry(() =>
   import('../../components/screens/CalendarView').then((m) => ({ default: m.CalendarView }))
 );
-const UpcomingView = lazy(() =>
+const UpcomingView = lazyWithRetry(() =>
   import('../../components/screens/UpcomingView').then((m) => ({ default: m.UpcomingView }))
 );
-const ProfileView = lazy(() =>
+const ProfileView = lazyWithRetry(() =>
   import('../../components/screens/ProfileView').then((m) => ({ default: m.ProfileView }))
 );
 
@@ -90,11 +91,12 @@ interface TimelineWorkspaceProps {
 
 export const TimelineWorkspace: React.FC<TimelineWorkspaceProps> = ({ app }) => {
   const workspace = app.workspace;
+  const hasWorkspace = Boolean(workspace);
 
   useEffect(() => {
-    if (!workspace) return;
+    if (!hasWorkspace) return;
     return scheduleIdlePrefetch();
-  }, [workspace]);
+  }, [hasWorkspace]);
 
   if (!workspace) return null;
 
@@ -169,6 +171,8 @@ export const TimelineWorkspace: React.FC<TimelineWorkspaceProps> = ({ app }) => 
       onRedo={app.handleRedo}
       resolvedTheme={app.resolvedTheme}
       onToggleTheme={app.toggleQuickTheme}
+      isGuest={!app.firebaseUser || app.previewMode}
+      onOpenAuth={() => app.openContextualAuth('save_plan')}
     >
       <WorkspaceErrorBoundary resetKey={app.isShowingFullFocus ? 'focus' : app.activeTab}>
         <Suspense
@@ -251,9 +255,16 @@ export const TimelineWorkspace: React.FC<TimelineWorkspaceProps> = ({ app }) => 
               }}
               onOpenEventEdit={(eventId) => app.setEditingEventId(eventId)}
               onToggleAutopilot={() => {
-                void app.handleUpdateSettings({
-                  autopilotEnabled: !(workspace.user.autopilotEnabled !== false),
-                });
+                const toggleLocal = () => {
+                  void app.handleUpdateSettings({
+                    autopilotEnabled: !(workspace.user.autopilotEnabled !== false),
+                  });
+                };
+                if (!app.firebaseUser || app.previewMode) {
+                  app.openContextualAuth('reminders', toggleLocal);
+                  return;
+                }
+                toggleLocal();
               }}
               onToggleFocusPause={app.handleToggleFocusPause}
               onCompleteBlock={app.handleCompleteBlock}
@@ -292,6 +303,11 @@ export const TimelineWorkspace: React.FC<TimelineWorkspaceProps> = ({ app }) => 
               redoLabel={app.redoLabel}
               onUndo={app.handleUndo}
               onRedo={app.handleRedo}
+              applyingRecovery={app.applyingRecovery}
+              onApplyQuietRescue={(option, triggerType) =>
+                app.handleApplyRecovery(option, { triggerType })
+              }
+              onOpenRecoveryWithOptions={app.openRecoveryWithOptions}
             />
           ) : app.activeTab === 'calendar' ? (
             <CalendarView
@@ -430,6 +446,24 @@ export const TimelineWorkspace: React.FC<TimelineWorkspaceProps> = ({ app }) => 
           )}
         </Suspense>
       </WorkspaceErrorBoundary>
+      <CharlieTimelineCompanion
+        firstName={workspace.user.displayName}
+        hasCompletedOnboarding={workspace.user.hasCompletedOnboarding}
+        isDemoAutostart={
+          typeof window !== 'undefined' &&
+          new URLSearchParams(window.location.search).get('autostart') === '1'
+        }
+        hidden={
+          app.activeTab !== 'home' ||
+          app.isShowingFullFocus ||
+          app.jarvisOpen ||
+          app.liveVoiceOpen ||
+          app.captureOpen ||
+          app.authModalOpen
+        }
+        rescueReady={app.elapsedUnconfirmed.length > 0 || app.capacity.isOverloaded}
+        onOpenCharlie={() => app.openCharlieHub('talk')}
+      />
     </AppShell>
   );
 };

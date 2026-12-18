@@ -89,5 +89,33 @@ test('buildCharliePsychologySynthesis synthesizes derailer, field, and pace into
   });
   assert.equal(customRule.protectiveRule, 'No calls before 11 AM');
   assert.equal(customRule.recommendedBufferMinutes, 15);
+
+  // Single-choice Step 2 (derailerId: null) must match each pace option's real bufferMinutes
+  const gentlePace = buildCharliePsychologySynthesis({
+    firstName: 'Alex',
+    fieldId: 'founder',
+    psychologyStyle: 'gentle_pace',
+    derailerId: null,
+  });
+  assert.equal(gentlePace.recommendedBufferMinutes, 20);
+  assert.match(gentlePace.protectiveRule, /20m buffers/i);
+  assert.match(gentlePace.reply, /Alex/);
+  assert.ok(!gentlePace.reply.includes('Founder / Business'));
+
+  const deepFirst = buildCharliePsychologySynthesis({
+    firstName: 'Alex',
+    fieldId: 'founder',
+    psychologyStyle: 'deep_first',
+    derailerId: null,
+  });
+  assert.equal(deepFirst.recommendedBufferMinutes, 15);
+
+  const rhythmGuard = buildCharliePsychologySynthesis({
+    firstName: 'Alex',
+    fieldId: 'founder',
+    psychologyStyle: 'rhythm_guard',
+    derailerId: null,
+  });
+  assert.equal(rhythmGuard.recommendedBufferMinutes, 15);
 });
 

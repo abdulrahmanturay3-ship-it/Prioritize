@@ -54,9 +54,18 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     if (!open) return;
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const rafId = window.requestAnimationFrame(() => {
-      if (panelRef.current && !panelRef.current.contains(document.activeElement)) {
-        panelRef.current.focus({ preventScroll: true });
+      const panel = panelRef.current;
+      if (!panel) return;
+      const activeEl = document.activeElement;
+      if (activeEl && panel.contains(activeEl)) return;
+      const autoFocusTarget = panel.querySelector<HTMLElement>(
+        '[autofocus], [data-autofocus="true"]'
+      );
+      if (autoFocusTarget) {
+        autoFocusTarget.focus({ preventScroll: true });
+        return;
       }
+      panel.focus({ preventScroll: true });
     });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCloseRef.current();

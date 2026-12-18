@@ -310,13 +310,17 @@ export const PlanView: React.FC<PlanViewProps> = ({
                       disabled={isDone}
                       aria-label={`Complete ${t.title}`}
                       onClick={() => onCompleteTask(t.id)}
-                      className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition cursor-pointer ${
-                        isDone
-                          ? 'bg-[#1E7A4F] border-[#1E7A4F] text-white'
-                          : 'border-[#CFCBE8] hover:border-[#5B4BE7] text-transparent hover:text-[#5B4BE7]'
-                      }`}
+                      className="w-10 h-10 -ml-2 rounded-full flex items-center justify-center shrink-0 transition cursor-pointer disabled:cursor-default group"
                     >
-                      <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                      <span
+                        className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition ${
+                          isDone
+                            ? 'bg-[#1E7A4F] border-[#1E7A4F] text-white'
+                            : 'border-[#CFCBE8] group-hover:border-[#5B4BE7] text-transparent group-hover:text-[#5B4BE7]'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -481,13 +485,13 @@ export const PlanView: React.FC<PlanViewProps> = ({
                   Add
                 </button>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 {[15, 30, 60, 120].map((m) => (
                   <button
                     key={m}
                     type="button"
                     onClick={() => setQuickMins(m)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold tabular-nums transition cursor-pointer ${
+                    className={`min-h-[36px] min-w-[44px] px-3 rounded-full text-xs font-extrabold tabular-nums transition cursor-pointer ${
                       quickMins === m
                         ? 'bg-[#5B4BE7] text-white'
                         : 'bg-[#F7F6FF] text-[#52546E]'
@@ -500,10 +504,10 @@ export const PlanView: React.FC<PlanViewProps> = ({
             </form>
           )}
 
-          {/* Unscheduled Inbox Tasks */}
+          {/* Waiting List Tasks */}
           <div className="space-y-2">
             <h2 className="text-xs font-extrabold text-[#52546E] px-1">
-              Unscheduled ({unscheduledTasks.length})
+              No time picked yet ({unscheduledTasks.length})
             </h2>
 
             {unscheduledTasks.length === 0 ? (
@@ -528,9 +532,11 @@ export const PlanView: React.FC<PlanViewProps> = ({
                           type="button"
                           aria-label={`Complete ${t.title}`}
                           onClick={() => onCompleteTask(t.id)}
-                          className="w-6 h-6 rounded-full border-2 border-[#CFCBE8] hover:border-[#5B4BE7] text-transparent hover:text-[#5B4BE7] flex items-center justify-center shrink-0 transition cursor-pointer"
+                          className="w-10 h-10 -ml-2 rounded-full flex items-center justify-center shrink-0 transition cursor-pointer group"
                         >
-                          <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                          <span className="w-6 h-6 rounded-full border-2 border-[#CFCBE8] group-hover:border-[#5B4BE7] text-transparent group-hover:text-[#5B4BE7] flex items-center justify-center transition">
+                            <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                          </span>
                         </button>
                         <button
                           type="button"
@@ -550,7 +556,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
                           type="button"
                           disabled={!isOnline}
                           onClick={() => onPlanTaskToday(t.id)}
-                          className="min-h-[34px] px-3 rounded-xl bg-[#ECE9FF] hover:bg-[#DDD7FF] text-[#4332C8] text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer"
+                          className="min-h-[38px] px-3 rounded-xl bg-[#ECE9FF] hover:bg-[#DDD7FF] text-[#4332C8] text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer"
                         >
                           <CalendarPlus className="w-3.5 h-3.5" />
                           <span>Today</span>
@@ -560,9 +566,9 @@ export const PlanView: React.FC<PlanViewProps> = ({
                           disabled={!isOnline}
                           aria-label={`Delete ${t.title}`}
                           onClick={() => onDeleteTask(t.id)}
-                          className="w-8 h-8 rounded-full text-[#767894] hover:text-[#C63636] hover:bg-[#FDECEC] flex items-center justify-center transition cursor-pointer"
+                          className="w-10 h-10 rounded-full text-[#767894] hover:text-[#C63636] hover:bg-[#FDECEC] flex items-center justify-center transition cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -576,7 +582,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
           {scheduledTasks.length > 0 && (
             <div className="space-y-2 pt-1">
               <h2 className="text-xs font-extrabold text-[#52546E] px-1">
-                On Your Timeline ({scheduledTasks.length})
+                On Today&apos;s Plan ({scheduledTasks.length})
               </h2>
               <div className="space-y-2">
                 {scheduledTasks.map((t) => {
@@ -591,9 +597,11 @@ export const PlanView: React.FC<PlanViewProps> = ({
                           type="button"
                           aria-label={`Complete ${t.title}`}
                           onClick={() => onCompleteTask(t.id)}
-                          className="w-6 h-6 rounded-full border-2 border-[#CFCBE8] hover:border-[#5B4BE7] text-transparent hover:text-[#5B4BE7] flex items-center justify-center shrink-0 transition cursor-pointer"
+                          className="w-10 h-10 -ml-2 rounded-full flex items-center justify-center shrink-0 transition cursor-pointer group"
                         >
-                          <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                          <span className="w-6 h-6 rounded-full border-2 border-[#CFCBE8] group-hover:border-[#5B4BE7] text-transparent group-hover:text-[#5B4BE7] flex items-center justify-center transition">
+                            <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                          </span>
                         </button>
                         <button
                           type="button"
@@ -615,12 +623,12 @@ export const PlanView: React.FC<PlanViewProps> = ({
                           <button
                             type="button"
                             disabled={!isOnline}
-                            aria-label={`Clear ${t.title} from timeline`}
-                            title="Clear from timeline back to Inbox"
+                            aria-label={`Take ${t.title} off today's plan`}
+                            title="Move back to waiting list"
                             onClick={() => onClearTaskFromTimeline(t.id, blk.id)}
-                            className="min-h-[32px] px-2.5 rounded-xl bg-[#F4F2FF] hover:bg-[#E7E2FF] text-[#4332C8] text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer"
+                            className="min-h-[38px] px-3 rounded-xl bg-[#F4F2FF] hover:bg-[#E7E2FF] text-[#4332C8] text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer"
                           >
-                            <X className="w-3 h-3" />
+                            <X className="w-3.5 h-3.5" />
                             <span>Clear</span>
                           </button>
                         )}

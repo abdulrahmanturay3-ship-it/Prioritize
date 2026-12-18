@@ -244,7 +244,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
             Inbox &amp; Upcoming
           </h1>
           <p className="text-xs font-medium text-[#6A6C89] dark:text-[#A4A8C7] tabular-nums truncate">
-            {inboxCount} unscheduled · {totalUpcomingCount} {totalUpcomingCount === 1 ? 'item' : 'items'} over the next 7 days
+            {inboxCount} with no time yet · {totalUpcomingCount} {totalUpcomingCount === 1 ? 'item' : 'items'} over the next 7 days
           </p>
         </div>
 

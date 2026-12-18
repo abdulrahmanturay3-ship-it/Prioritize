@@ -93,14 +93,25 @@ test('buildCloudAuthoritativeIdentity clears deleted avatarUrl and never inherit
   assert.equal(unsafe.avatarUrl, '');
 });
 
-test('purgeAllUserScopedStorage wipes all keys cleanly when called directly', () => {
+test('purgeAllUserScopedStorage wipes all keys cleanly when called directly including Charlie tour and guest prompts', () => {
   const local = createMemoryStorage({
     prioritize_personal_identity_v1: 'secret',
     prioritize_local_workspace_v1: 'workspace',
     prioritize_active_focus_session_v1: 'focus',
+    prioritize_charlie_tour_done_v1: '1',
+    prioritize_charlie_tap_hint_seen_v1: '1',
   });
-  purgeAllUserScopedStorage({ local, session: createMemoryStorage() });
+  const session = createMemoryStorage({
+    prioritize_guest_momentum_prompted: '1',
+    prioritize_onboarding_draft_v2: '{"displayName":"User A"}',
+  });
+  purgeAllUserScopedStorage({ local, session });
   assert.equal(local.getItem('prioritize_personal_identity_v1'), null);
   assert.equal(local.getItem('prioritize_local_workspace_v1'), null);
   assert.equal(local.getItem('prioritize_active_focus_session_v1'), null);
+  assert.equal(local.getItem('prioritize_charlie_tour_done_v1'), null);
+  assert.equal(local.getItem('prioritize_charlie_tap_hint_seen_v1'), null);
+  assert.equal(session.getItem('prioritize_guest_momentum_prompted'), null);
+  assert.equal(session.getItem('prioritize_onboarding_draft_v2'), null);
 });
+

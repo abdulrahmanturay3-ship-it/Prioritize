@@ -105,32 +105,55 @@ export function registerAuthAndAccountRoutes(
   );
 
   app.get('/api/launch-status', async (req, res) => {
-    const founderVerified = await verifyFounderRequest(req);
-    if (isProduction && !founderVerified) {
-      return res.status(403).json({
-        error: 'Founder sign-in required to view live launch diagnostics.',
-      });
-    }
-
-    let dbReady = false;
     try {
-      dbReady = Boolean(await checkDatabaseReadiness());
-    } catch {
-      dbReady = false;
+      const founderVerified = await verifyFounderRequest(req).catch(() => false);
+      if (isProduction && !founderVerified) {
+        return res.status(403).json({
+          error: 'Founder sign-in required to view live launch diagnostics.',
+        });
+      }
+
+      let dbReady = false;
+      try {
+        dbReady = Boolean(await checkDatabaseReadiness());
+      } catch {
+        dbReady = false;
+      }
+      const origin = resolveCanonicalOrigin(appUrl, req);
+      return res.json({
+        ok: !isShuttingDown() && dbReady,
+        origin,
+        isProduction,
+        databaseReady: dbReady,
+        firebaseConfigured: Boolean(process.env.FIREBASE_PROJECT_ID?.trim() || hasRuntimeSummary),
+        webPushConfigured: Boolean(vapidConfig.configured && vapidConfig.publicKey),
+        httpsEnforced: isProduction,
+        promoPath: '/',
+        founderVerified,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      return sendSafeServerError(res, 'launch.status', error, 'Unable to read launch status');
     }
-    const origin = resolveCanonicalOrigin(appUrl, req);
-    res.json({
-      ok: !isShuttingDown() && dbReady,
-      origin,
-      isProduction,
-      databaseReady: dbReady,
-      firebaseConfigured: Boolean(process.env.FIREBASE_PROJECT_ID?.trim() || hasRuntimeSummary),
-      webPushConfigured: Boolean(vapidConfig.configured && vapidConfig.publicKey),
-      httpsEnforced: isProduction,
-      promoPath: '/',
-      founderVerified,
-      checkedAt: new Date().toISOString(),
-    });
+  });
+
+  // Verified Firebase Auth + Cloud SQL identity verification endpoint
+  app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email || `${uid}@prioritize.day`;
+      const name = typeof req.user!.name === 'string' ? req.user!.name : undefined;
+      const workspace = await getWorkspaceState(uid, email, name);
+      res.json({
+        uid: workspace.user.uid,
+        email: workspace.user.email,
+        displayName: workspace.user.displayName,
+        hasCompletedOnboarding: workspace.user.hasCompletedOnboarding,
+        planTier: workspace.user.planTier ?? 'FREE',
+      });
+    } catch (error) {
+      return sendSafeServerError(res, 'auth.me', error, 'Failed to verify account');
+    }
   });
 
   app.post('/api/onboarding/complete', requireAuth, async (req: AuthRequest, res) => {

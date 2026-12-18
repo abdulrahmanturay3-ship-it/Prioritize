@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRight, Check, Smartphone } from 'lucide-react';
-import hourglassImg from '../../assets/images/website_golden_hourglass_1797008655188.jpg';
+import hourglassImg from '../../assets/images/website_golden_hourglass_1797008655188.webp';
 import type { InstallPlatformTab } from '../../domain/websiteDemo';
 
 interface PricingAndCloseSectionProps {
@@ -10,10 +10,10 @@ interface PricingAndCloseSectionProps {
 }
 
 const DIFFERENCE_POINTS = [
-  { lead: 'Protected meals & rest', rest: 'Time-blocked automatically' },
+  { lead: 'Protected meals & rest', rest: 'Saved on your plan automatically' },
   { lead: 'Charlie Blue Voice AI', rest: 'Hands-free daily planning' },
-  { lead: 'Zero-guilt auto-rebalance', rest: 'One tap when life shifts' },
-  { lead: 'Phone & laptop sync', rest: 'Instant real-time access' },
+  { lead: 'Zero-guilt 1-tap fix', rest: 'Smoothly adjust when life shifts' },
+  { lead: 'Phone & laptop sync', rest: 'Always up to date everywhere' },
 ] as const;
 
 export const PricingAndCloseSection: React.FC<PricingAndCloseSectionProps> = ({

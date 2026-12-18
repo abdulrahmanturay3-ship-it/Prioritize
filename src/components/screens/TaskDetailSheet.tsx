@@ -207,7 +207,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <span className="block text-xs font-extrabold text-[#1A1B2E]">Duration</span>
+            <span className="block text-xs font-extrabold text-[#1A1B2E]">How long?</span>
             <div className="flex flex-wrap gap-1.5">
               {DURATION_OPTIONS.map((mins) => {
                 const active = durationDraft === mins;
@@ -320,7 +320,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                   className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#52546E] tabular-nums"
                 >
                   <span>
-                    Slot: {formatTimeShort(previewStartMs)} – {formatTimeShort(previewEndMs)}
+                    Time: {formatTimeShort(previewStartMs)} – {formatTimeShort(previewEndMs)}
                   </span>
                   {isPreviewLiveNow && (
                     <span className="text-[#4332C8] font-extrabold">
@@ -418,7 +418,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                   >
                     <Clock className="w-3.5 h-3.5 shrink-0" />
                     <span>
-                      Set aside earlier · Tap Reschedule to put it back on your timeline
+                      Skipped earlier · Tap Change time to put it back on today&apos;s plan
                     </span>
                   </div>
                 )}
@@ -462,7 +462,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                       } text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer`}
                     >
                       <Pencil className="w-3.5 h-3.5 shrink-0" />
-                      <span>{blockPhase === 'MISSED' ? 'Reschedule' : 'Edit'}</span>
+                      <span>{blockPhase === 'MISSED' ? 'Change time' : 'Edit'}</span>
                     </motion.button>
                   )}
                   {task.status !== 'COMPLETED' && (
@@ -475,7 +475,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                       className="min-h-[44px] px-3.5 rounded-2xl bg-[#FFF5DC] hover:bg-[#FDEBA8] text-[#9A5B0F] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                     >
                       <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-                      <span>Rebalance</span>
+                      <span>Fix my day</span>
                     </button>
                   )}
                 </div>
@@ -522,7 +522,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                 <div className="text-xs font-extrabold text-[#1A1B2E]">
                   {block
                     ? `${formatTimeShort(block.startAt)} - ${formatTimeShort(block.endAt)}`
-                    : 'Unscheduled'}
+                    : 'No time picked'}
                 </div>
                 <div className="text-[11px] font-semibold text-[#6A6C89]">
                   {meta.alertEnabled ? 'Alarm rings when due' : 'Reminder muted'}
@@ -638,7 +638,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                     className="w-full min-h-[42px] px-3 rounded-xl bg-[#F4F2FF] hover:bg-[#E7E2FF] text-xs font-extrabold text-[#4332C8] disabled:opacity-45 inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5 shrink-0" />
-                    <span>Clear from Timeline</span>
+                    <span>Take off today&apos;s plan</span>
                   </button>
                 )}
                 {onDeleteTask && (
@@ -659,7 +659,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
               </div>
               {block && onClearFromTimeline && task.status !== 'COMPLETED' && (
                 <p className="text-[11px] text-[#767894] text-center">
-                  Clear moves this task back to your Inbox without deleting it.
+                  This moves the task back to your waiting list without deleting it.
                 </p>
               )}
             </div>

@@ -1,16 +1,17 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense } from 'react';
 import { Toaster } from 'sonner';
 import { AppLoadingState } from '../../components/AppLoadingState';
 import { MobilePhoneFrame } from '../../components/MobilePhoneFrame';
 import type { PrioritizeAppController } from '../../hooks/usePrioritizeApp';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
 
-const OnboardingScreen = lazy(() =>
+const OnboardingScreen = lazyWithRetry(() =>
   import('../../components/screens/OnboardingScreen').then((m) => ({
     default: m.OnboardingScreen,
   }))
 );
 
-const AuthAccountModal = lazy(() =>
+const AuthAccountModal = lazyWithRetry(() =>
   import('../../components/AuthAccountModal').then((m) => ({
     default: m.AuthAccountModal,
   }))

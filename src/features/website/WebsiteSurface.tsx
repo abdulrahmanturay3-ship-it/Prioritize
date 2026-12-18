@@ -1,21 +1,22 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense } from 'react';
 import { Toaster } from 'sonner';
 import { PromoWebsiteView } from '../../components/screens/PromoWebsiteView';
 import type { PrioritizeAppController } from '../../hooks/usePrioritizeApp';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
 
-const AuthAccountModal = lazy(() =>
+const AuthAccountModal = lazyWithRetry(() =>
   import('../../components/AuthAccountModal').then((m) => ({
     default: m.AuthAccountModal,
   }))
 );
 
-const LegalSheet = lazy(() =>
+const LegalSheet = lazyWithRetry(() =>
   import('../../components/LegalAndFeedbackSheets').then((m) => ({
     default: m.LegalSheet,
   }))
 );
 
-const FeedbackSheet = lazy(() =>
+const FeedbackSheet = lazyWithRetry(() =>
   import('../../components/LegalAndFeedbackSheets').then((m) => ({
     default: m.FeedbackSheet,
   }))

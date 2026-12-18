@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Check, Trash2, X } from 'lucide-react';
 import type { EventCategory, FixedEvent } from '../../domain/types';
 import {
@@ -62,9 +62,19 @@ export const EventEditSheet: React.FC<EventEditSheetProps> = ({
   const [startHHMM, setStartHHMM] = useState('10:00');
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [saving, setSaving] = useState(false);
+  const wasOpenRef = useRef(false);
+  const loadedEventIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open || !event) return;
+    const justOpened = open && !wasOpenRef.current;
+    const switchedEvent = open && event !== null && loadedEventIdRef.current !== event.id;
+    wasOpenRef.current = open;
+    if (!open) {
+      loadedEventIdRef.current = null;
+      return;
+    }
+    if (!event || (!justOpened && !switchedEvent)) return;
+    loadedEventIdRef.current = event.id;
     const startMs = new Date(event.startAt).getTime();
     const endMs = new Date(event.endAt).getTime();
     const startDate = new Date(startMs);
@@ -194,7 +204,7 @@ export const EventEditSheet: React.FC<EventEditSheetProps> = ({
         </div>
 
         <div className="space-y-1.5">
-          <span className="block text-xs font-extrabold text-[#1A1B2E]">Duration</span>
+          <span className="block text-xs font-extrabold text-[#1A1B2E]">How long?</span>
           <div className="flex flex-wrap gap-1.5">
             {DURATION_OPTIONS.map((mins) => {
               const active = durationMinutes === mins;

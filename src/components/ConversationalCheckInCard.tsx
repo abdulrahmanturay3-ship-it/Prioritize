@@ -18,6 +18,7 @@ import type { QuickMovePreset } from '../domain/quickReschedule';
 import { extractMinutesFromHHMM, formatWhileAwayPrompt } from '../domain/rhythmCheckIn';
 import { SPRING_SNAPPY, triggerHaptic } from '../lib/microInteractions';
 import { playSfx } from '../lib/appSfx';
+import { getCheckInSnoozed, setCheckInSnoozed } from '../domain/executionSessionCache';
 
 export interface CheckInQueueItem {
   id: string;
@@ -40,6 +41,7 @@ export interface CheckInEditUpdates {
 
 interface ConversationalCheckInCardProps {
   queue: CheckInQueueItem[];
+  dayKey?: string;
   onConfirmDone: (item: CheckInQueueItem) => void;
   onConfirmDoneAtTime?: (item: CheckInQueueItem, actualMinutes: number) => void;
   onConfirmMissed: (
@@ -61,8 +63,14 @@ function msToHHMM(ms: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+function getLocalTodayKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps> = ({
   queue,
+  dayKey,
   onConfirmDone,
   onConfirmDoneAtTime,
   onConfirmMissed,
@@ -72,10 +80,13 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
   onOpenFullEditor,
 }) => {
   const current = queue[0] ?? null;
+  const effectiveDayKey = dayKey || getLocalTodayKey();
   const [drawer, setDrawer] = useState<InlineDrawer>('NONE');
   const [cardExpanded, setCardExpanded] = useState(false);
   const [listExpanded, setListExpanded] = useState(false);
-  const [snoozedForSession, setSnoozedForSession] = useState(false);
+  const [snoozedForSession, setSnoozedForSessionState] = useState<boolean>(() =>
+    getCheckInSnoozed(effectiveDayKey)
+  );
   const [selectedReason, setSelectedReason] = useState<string>('');
   const [customNote, setCustomNote] = useState('');
   const [editTarget, setEditTarget] = useState<CheckInQueueItem | null>(null);
@@ -86,6 +97,15 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
     const now = new Date();
     return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   });
+
+  const setSnoozedForSession = (next: boolean) => {
+    setSnoozedForSessionState(next);
+    setCheckInSnoozed(effectiveDayKey, next);
+  };
+
+  useEffect(() => {
+    setSnoozedForSessionState(getCheckInSnoozed(effectiveDayKey));
+  }, [effectiveDayKey]);
 
   useEffect(() => {
     setDrawer('NONE');
@@ -620,7 +640,7 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                   data-testid="checkin-move-next-open-btn"
                   className="min-h-[34px] px-3 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-[11px] font-extrabold transition cursor-pointer whitespace-nowrap"
                 >
-                  Next open slot
+                  Next free time
                 </button>
                 <button
                   type="button"
@@ -645,7 +665,7 @@ export const ConversationalCheckInCard: React.FC<ConversationalCheckInCardProps>
                     className="min-h-[34px] px-3 rounded-xl bg-[#FFF5DC] dark:bg-[#3A2F18] hover:bg-[#FDEBA8] dark:hover:bg-[#4C3D1F] text-[#9A5B0F] dark:text-[#FCD36A] text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>Rebalance Day</span>
+                    <span>Fix my day</span>
                   </button>
                 )}
               </motion.div>

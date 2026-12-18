@@ -210,8 +210,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             ) : (
               <p className="text-xs text-[#52546E] leading-snug">
                 {frictionInsights.missedBlocksCount > 0
-                  ? `${frictionInsights.missedBlocksCount} blocks slipped past their window in the last 30 days.`
-                  : 'No recurring obstacles logged yet. Tap a task check-in whenever something slows you down.'}
+                  ? `${frictionInsights.missedBlocksCount} tasks ran late in the last 30 days.`
+                  : 'Nothing slowing you down yet. Tap a task check-in whenever something gets in your way.'}
               </p>
             )}
           </div>
@@ -589,7 +589,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <div className="flex items-center justify-between text-xs">
               <span className="font-extrabold text-[#1A1B2E]">Today&apos;s Balance</span>
               <span className="font-semibold text-[#767894] tabular-nums">
-                {formatDurationHuman(capacity.workWindowMinutes)} active window
+                {formatDurationHuman(capacity.workWindowMinutes)} awake hours
               </span>
             </div>
             <div className="h-3 rounded-full bg-[#F1EFFF] overflow-hidden flex">

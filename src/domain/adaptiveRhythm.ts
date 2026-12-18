@@ -98,12 +98,12 @@ export function detectAdaptiveRoutineSuggestion(params: {
   if (dismissedIds?.has(id)) return null;
 
   const headline = mealLabel
-    ? `Lock in your ${wakeLabel} wake & ${mealLabel} meal rhythm?`
-    : `Lock in your ${wakeLabel} – ${sleepLabel} daily rhythm?`;
+    ? `Save your ${wakeLabel} wake-up & ${mealLabel} meal times?`
+    : `Save your ${wakeLabel} – ${sleepLabel} daily hours?`;
 
   const body = mealLabel
-    ? `Charlie noticed your morning starts around ${wakeLabel} with a meal around ${mealLabel}. Save these as daily Reminders so Tasks never overwrite them.`
-    : `Charlie noticed your active day flows from ${wakeLabel} to ${sleepLabel}. Lock in daily wake, meal, and wind-down reminders automatically.`;
+    ? `Charlie saw your day starts around ${wakeLabel} with a meal around ${mealLabel}. Save them so tasks never cover your meal time.`
+    : `Charlie saw your day runs from ${wakeLabel} to ${sleepLabel}. Save your wake-up, meal, and bedtime reminders so they repeat every day.`;
 
   return {
     id,

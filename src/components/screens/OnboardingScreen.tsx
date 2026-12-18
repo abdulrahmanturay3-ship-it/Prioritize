@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -25,6 +25,7 @@ import { CharlieBlue, type CharlieMood } from '../CharlieBlue';
 import { WelcomeKineticStage } from '../onboarding/WelcomeKineticStage';
 import { ConversationalIdentityStep } from '../onboarding/ConversationalIdentityStep';
 import { ConversationalMindFlowStep } from '../onboarding/ConversationalMindFlowStep';
+import { RhythmStep } from '../onboarding/RhythmStep';
 import { OnboardingDesktopPreview } from './OnboardingDesktopPreview';
 import {
   OnboardingConfettiBurst,
@@ -52,11 +53,9 @@ import {
   type TailoredStarterOption,
 } from '../../domain/onboardingPersonalization';
 import {
-  DAY_DERAILER_OPTIONS,
   applyLifeFieldToDraft,
   buildCharlieIdentityReply,
   getFieldStarterOptions,
-  type DayDerailerId,
   type LifeFieldId,
 } from '../../domain/onboardingPersona';
 import {
@@ -180,11 +179,20 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const [psychologyStyle, setPsychologyStyle] = useState<PsychologyStyleId>('gentle_pace');
   const [lifeField, setLifeField] = useState<LifeFieldId | null>(null);
   const [customLifeField, setCustomLifeField] = useState('');
-  const [derailerId, setDerailerId] = useState<DayDerailerId | null>(null);
-  const [customMindNote, setCustomMindNote] = useState('');
+  const [customMindNote] = useState('');
   const [editedAnchorIds, setEditedAnchorIds] = useState<Set<string>>(() => new Set());
   const [showCustomTimes, setShowCustomTimes] = useState(false);
   const [showSaveModal, setShowSaveModal] = useState(false);
+  const customTimesRef = useRef<HTMLDivElement | null>(null);
+  const customRechargeFormRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    if (!showCustomTimes) return;
+    const id = window.requestAnimationFrame(() => {
+      customTimesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [showCustomTimes]);
 
   const [draft, setDraft] = useState<OnboardingDraft>(() => {
     const base = createInitialOnboardingDraft(initialTimezone);
@@ -212,6 +220,14 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
 
   // Step 3 custom recharge composer state
   const [showCustomRechargeForm, setShowCustomRechargeForm] = useState(false);
+
+  useEffect(() => {
+    if (!showCustomRechargeForm) return;
+    const id = window.requestAnimationFrame(() => {
+      customRechargeFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [showCustomRechargeForm]);
   const [customRechargeTitle, setCustomRechargeTitle] = useState('');
   const [customRechargeStart, setCustomRechargeStart] = useState('17:30');
   const [customRechargeDuration, setCustomRechargeDuration] = useState<number>(45);
@@ -599,8 +615,21 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     if (ok) setShowSaveModal(false);
   };
 
+  const resetStepViewport = () => {
+    if (typeof document !== 'undefined') {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && typeof activeEl.blur === 'function') {
+        activeEl.blur();
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo(0, 0);
+    }
+  };
+
   const handleStepBack = () => {
     triggerHaptic('tap');
+    resetStepViewport();
     const idx = getOnboardingStepIndex(step);
     if (idx > 0) {
       setStep(ONBOARDING_STEPS[idx - 1]);
@@ -610,6 +639,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const handleStepForward = () => {
     triggerHaptic('tap');
     playSfx('click');
+    resetStepViewport();
     const idx = getOnboardingStepIndex(step);
     if (idx < ONBOARDING_STEPS.length - 1) {
       setStep(ONBOARDING_STEPS[idx + 1]);
@@ -623,14 +653,14 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
         ? buildCharlieIdentityReply(firstName, lifeField, customLifeField)
         : step === 'mirror'
           ? firstName
-            ? `${firstName}, how does your mind win a busy day, and what pulls your focus most?`
-            : 'How does your mind win a busy day, and what pulls your focus most?'
+            ? `${firstName}, pick the daily pace that protects your energy and focus.`
+            : 'Pick the daily pace that protects your energy and focus.'
           : step === 'rhythm'
             ? `${mirrorEchoLine} When are you most active?`
             : step === 'boundaries'
               ? firstName
-                ? `Before any work goes in, ${firstName}, let's protect your daily meals and recharge.`
-                : "Before any work goes in, let's protect your daily meals and recharge."
+                ? `Before any work goes in, ${firstName}, let's save time for your meals and breaks.`
+                : "Before any work goes in, let's save time for your meals and breaks."
               : step === 'focus'
                 ? firstName
                   ? `Now, ${firstName} — what's 1 task you want to finish today?`
@@ -736,6 +766,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           <AnimatePresence mode="wait" initial={false}>
             {step === 'identity' ? (
               <ConversationalIdentityStep
+                key="step-identity"
                 displayName={draft.displayName}
                 firstName={firstName}
                 lifeField={lifeField}
@@ -762,204 +793,35 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
               />
             ) : step === 'mirror' ? (
               <ConversationalMindFlowStep
+                key="step-mirror"
                 firstName={firstName}
                 lifeField={lifeField}
                 customLifeField={customLifeField}
                 psychologyStyle={psychologyStyle}
-                derailerId={derailerId}
-                selectedLoads={selectedLoads}
-                customMindNote={customMindNote}
                 onSelectPsychologyStyle={(styleId) => {
                   setPsychologyStyle(styleId);
                   setDraft((prev) => applyPsychologyStyleToDraft(prev, styleId));
                 }}
-                onSelectDerailer={(nextDerailer) => {
-                  setDerailerId(nextDerailer);
-                  const found = DAY_DERAILER_OPTIONS.find((d) => d.id === nextDerailer);
-                  if (found) {
-                    setDraft((prev) => ({
-                      ...prev,
-                      bufferMinutes: found.recommendedBufferMinutes,
-                    }));
-                  }
-                }}
-                onToggleLoad={handleToggleLoad}
-                onChangeCustomMindNote={(note) => {
-                  setCustomMindNote(note);
-                  setDraft((prev) =>
-                    applyLifeFieldToDraft(prev, lifeField, customLifeField, note)
-                  );
-                }}
                 onContinue={handleStepForward}
               />
             ) : step === 'rhythm' ? (
-              /* STEP 2 OF 5: WHEN ARE YOU MOST ACTIVE? (3 simple choices + optional exact times) */
-              <motion.section
+              <RhythmStep
                 key="step-rhythm"
-                data-testid="onboarding-step-rhythm"
-                initial={{ opacity: 0, x: 18 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -18 }}
-                transition={{ duration: 0.2, ease: EASE_PREMIUM }}
-                className="flex-1 min-h-0 flex flex-col"
-              >
-                <div className="flex-1 min-h-0 overflow-y-auto py-4 flex flex-col justify-center gap-5">
+                draft={draft}
+                activeEnergyId={activeEnergyId}
+                showCustomTimes={showCustomTimes}
+                setShowCustomTimes={setShowCustomTimes}
+                customTimesRef={customTimesRef}
+                applyWakeSleepUpdate={applyWakeSleepUpdate}
+                onContinue={handleStepForward}
+                guideHeader={
                   <CharlieGuideHeader
                     mood="empathy"
                     message={stepGuideNote}
                     testId="onboarding-dynamic-echo"
                   />
-
-                  {/* Just 3 Crystal-Clear Choices */}
-                  <div
-                    role="radiogroup"
-                    aria-label="When are you most active"
-                    className="space-y-2.5"
-                  >
-                    {ENERGY_RHYTHM_OPTIONS.map((opt) => {
-                      const active = activeEnergyId === opt.id;
-                      return (
-                        <motion.button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          whileTap={{ scale: 0.98 }}
-                          transition={SPRING_SNAPPY}
-                          data-testid={`onboarding-rhythm-${opt.id}`}
-                          onClick={() => {
-                            triggerHaptic('select');
-                            playSfx('click');
-                            applyWakeSleepUpdate(opt.wakeMinutes, opt.sleepMinutes, opt.peakFocus);
-                          }}
-                          className={`w-full min-h-[68px] px-4 py-3.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition cursor-pointer ${
-                            active
-                              ? 'bg-[#5B4BE7] border-[#5B4BE7] text-white shadow-[0_10px_22px_rgba(91,75,231,0.22)]'
-                              : 'bg-[#F8F7FE] dark:bg-[#191C34] border-[#E8E5F8] dark:border-[#2B2F52] text-[#1A1B2E] dark:text-[#F4F5FF] hover:border-[#5B4BE7]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span
-                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                                active
-                                  ? 'bg-white/20 text-white'
-                                  : 'bg-[#ECEAFE] dark:bg-[#25294C] text-[#4332C8] dark:text-[#B5ACFF]'
-                              }`}
-                            >
-                              <EnergyIcon id={opt.id} />
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-sm font-extrabold leading-tight">
-                                {opt.label}
-                              </div>
-                              <div
-                                className={`text-xs font-medium mt-0.5 ${
-                                  active ? 'text-white/85' : 'text-[#646683] dark:text-[#9CA0C4]'
-                                }`}
-                              >
-                                {opt.description}
-                              </div>
-                            </div>
-                          </div>
-
-                          <span
-                            className={`text-[11px] font-extrabold tabular-nums shrink-0 ${
-                              active ? 'text-[#FFE484]' : 'text-[#5B4BE7] dark:text-[#B5ACFF]'
-                            }`}
-                          >
-                            {opt.windowLabel}
-                          </span>
-                        </motion.button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Progressive Disclosure: Optional Exact Wake & Wind Down Adjustment */}
-                  <div className="space-y-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic('tap');
-                        setShowCustomTimes((v) => !v);
-                      }}
-                      data-testid="onboarding-toggle-custom-times"
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5B4BE7] dark:text-[#B5ACFF] hover:underline cursor-pointer"
-                    >
-                      <span>Customize exact wake &amp; sleep times</span>
-                      {showCustomTimes ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-
-                    {showCustomTimes && (
-                      <div className="grid grid-cols-2 gap-2.5 pt-1">
-                        <div>
-                          <label
-                            htmlFor="onb-wake"
-                            className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#9E5B08] dark:text-[#F6C85F] mb-1"
-                          >
-                            <Sunrise className="w-3.5 h-3.5" />
-                            <span>Wake Up</span>
-                          </label>
-                          <input
-                            id="onb-wake"
-                            data-testid="onboarding-wake-input"
-                            type="time"
-                            value={formatMinutesToHHMM(draft.wakeMinutes)}
-                            onChange={(e) => {
-                              if (!e.target.value) return;
-                              applyWakeSleepUpdate(
-                                parseHHMMToMinutes(e.target.value),
-                                draft.sleepMinutes
-                              );
-                            }}
-                            className="w-full min-h-[42px] rounded-xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E6E2F8] dark:border-[#2E3258] px-3 text-sm font-extrabold tabular-nums outline-none focus:border-[#5B4BE7]"
-                          />
-                        </div>
-                        <div>
-                          <label
-                            htmlFor="onb-sleep"
-                            className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#4332C8] dark:text-[#B5ACFF] mb-1"
-                          >
-                            <Moon className="w-3.5 h-3.5" />
-                            <span>Wind Down</span>
-                          </label>
-                          <input
-                            id="onb-sleep"
-                            data-testid="onboarding-sleep-input"
-                            type="time"
-                            value={formatMinutesToHHMM(draft.sleepMinutes)}
-                            onChange={(e) => {
-                              if (!e.target.value) return;
-                              applyWakeSleepUpdate(
-                                draft.wakeMinutes,
-                                parseHHMMToMinutes(e.target.value)
-                              );
-                            }}
-                            className="w-full min-h-[42px] rounded-xl bg-[#F8F7FE] dark:bg-[#191C34] border border-[#E6E2F8] dark:border-[#2E3258] px-3 text-sm font-extrabold tabular-nums outline-none focus:border-[#5B4BE7]"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Pinned Bottom Thumb-Zone CTA */}
-                <div className="shrink-0 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] lg:pb-0">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.98 }}
-                    onClick={handleStepForward}
-                    data-testid="onboarding-continue-btn"
-                    className="w-full min-h-[52px] px-6 rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(91,75,231,0.24)] transition cursor-pointer"
-                  >
-                    <span>Continue</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </motion.button>
-                </div>
-              </motion.section>
+                }
+              />
             ) : step === 'boundaries' ? (
               /* STEP 3 OF 5: PROTECT YOUR MEALS & RECHARGE (Dedicated spacious step!) */
               <motion.section
@@ -1085,16 +947,18 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                       <div className="space-y-2 pt-0.5">
                         <div className="flex items-center justify-between px-0.5">
                           <span className="text-[11.5px] font-bold text-[#6E708D] dark:text-[#9CA0C4]">
-                            Add your real recharge habits
+                            Add your favorite daily breaks
                           </span>
                           <button
                             type="button"
+                            aria-expanded={showCustomRechargeForm}
                             data-testid="onboarding-toggle-custom-recharge"
                             onClick={() => {
                               triggerHaptic('tap');
+                              playSfx('click');
                               setShowCustomRechargeForm((v) => !v);
                             }}
-                            className="inline-flex items-center gap-1 text-[11.5px] font-extrabold text-[#5B4BE7] dark:text-[#B5ACFF] hover:underline cursor-pointer whitespace-nowrap"
+                            className="min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1 text-[11.5px] font-extrabold text-[#5B4BE7] dark:text-[#B5ACFF] hover:bg-[#F3F0FF] dark:hover:bg-[#1E2144] transition cursor-pointer whitespace-nowrap"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             <span>{showCustomRechargeForm ? 'Hide custom' : 'Add your own'}</span>
@@ -1123,6 +987,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
 
                         {showCustomRechargeForm && (
                           <form
+                            ref={customRechargeFormRef}
                             onSubmit={handleAddCustomRecharge}
                             data-testid="onboarding-custom-recharge-form"
                             className="rounded-2xl bg-[#F5F3FF] dark:bg-[#1B1E3B] border border-[#DDD7FA] dark:border-[#333868] p-2.5 space-y-2"

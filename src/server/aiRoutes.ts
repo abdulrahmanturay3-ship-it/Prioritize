@@ -97,25 +97,6 @@ function createLiveGeminiClient(): GoogleGenAI | null {
 }
 
 export function registerAiRoutes(app: express.Express, rateLimit: RateLimiterFactory) {
-  // Verified Firebase Auth + Cloud SQL identity verification endpoint
-  app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const uid = req.user!.uid;
-      const email = req.user!.email || `${uid}@prioritize.day`;
-      const name = typeof req.user!.name === 'string' ? req.user!.name : undefined;
-      const workspace = await getWorkspaceState(uid, email, name);
-      res.json({
-        uid: workspace.user.uid,
-        email: workspace.user.email,
-        displayName: workspace.user.displayName,
-        hasCompletedOnboarding: workspace.user.hasCompletedOnboarding,
-        planTier: workspace.user.planTier ?? 'FREE',
-      });
-    } catch (error) {
-      return sendSafeServerError(res, 'auth.me', error, 'Failed to verify account');
-    }
-  });
-
   // Persist post-task execution check-in feedback into PostgreSQL
   app.post(
     '/api/execution-feedback',

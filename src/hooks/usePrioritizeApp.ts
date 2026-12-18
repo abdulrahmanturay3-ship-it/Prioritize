@@ -22,6 +22,15 @@ import {
 } from '../domain/sfxFeedback';
 import { ApiError, apiRequest, fetchWorkspace, urlBase64ToUint8Array } from '../lib/api';
 import { useOnlineStatus } from './useOnlineStatus';
+import { useSurfaceRouter } from './useSurfaceRouter';
+import { useAppOverlayState } from './useAppOverlayState';
+import { STORAGE_KEYS, readStorageJson, readStorageString } from '../domain/storageKeys';
+import {
+  clearExecutionSession,
+  hydrateExecutionRefsFromSession,
+  isStaleRequestSeq,
+  persistExecutionRefsToSession,
+} from '../domain/executionSessionCache';
 import {
   computeDayCapacity,
   dateKeyToDayStartMs,
@@ -93,7 +102,6 @@ import {
   stepUndo,
   type HistoryStack,
 } from '../domain/undoHistory';
-import { resolveAppSurface, type AppSurface } from '../domain/appRoutes';
 import {
   applyEventEditToList,
   computeQuickRescheduleSlot,
@@ -198,11 +206,7 @@ export function usePrioritizeApp() {
   const [previewMode, setPreviewMode] = useState(() => {
     if (typeof window === 'undefined') return false;
     if (new URLSearchParams(window.location.search).get('autostart') === '1') return true;
-    try {
-      return Boolean(window.localStorage.getItem('prioritize_local_workspace_v1'));
-    } catch {
-      return false;
-    }
+    return Boolean(readStorageString(STORAGE_KEYS.LOCAL_WORKSPACE, 'local'));
   });
 
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(() => {
@@ -211,19 +215,12 @@ export function usePrioritizeApp() {
     const isAutoStart = params.get('autostart') === '1';
     const forceReset = params.get('reset') === '1';
     if (!forceReset) {
-      try {
-        const saved = window.localStorage.getItem('prioritize_local_workspace_v1');
-        if (saved) {
-          const parsed = JSON.parse(saved) as WorkspaceState;
-          if (parsed && parsed.user && Array.isArray(parsed.blocks)) {
-            return {
-              ...parsed,
-              routines: hydrateRoutinesWithPrepSteps(parsed.routines ?? []),
-            };
-          }
-        }
-      } catch {
-        // Ignore corrupt local workspace
+      const parsed = readStorageJson<WorkspaceState | null>(STORAGE_KEYS.LOCAL_WORKSPACE, null, 'local');
+      if (parsed && parsed.user && Array.isArray(parsed.blocks)) {
+        return {
+          ...parsed,
+          routines: hydrateRoutinesWithPrepSteps(parsed.routines ?? []),
+        };
       }
     }
     if (!isAutoStart) {
@@ -242,62 +239,87 @@ export function usePrioritizeApp() {
   const [workspaceLoadError, setWorkspaceLoadError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState(() => Date.now());
 
-  // Navigation & overlays
-  const [activeTab, setActiveTab] = useState<NavTab>('home');
-  const [paywallOpen, setPaywallOpen] = useState(false);
-  const [paywallReason, setPaywallReason] = useState<string | null>(null);
-  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
-  const [stripeConfigured, setStripeConfigured] = useState(false);
-  const [hasBillingPortal, setHasBillingPortal] = useState(false);
-  const [jarvisOpen, setJarvisOpen] = useState(false);
-  const [charlieTab, setCharlieTab] = useState<'talk' | 'habits' | 'routines' | 'insights'>('talk');
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authPromptReason, setAuthPromptReason] = useState<AuthPromptReason>('default');
+  // Navigation, modals, and sheets (extracted into dedicated overlay state hook)
+  const {
+    activeTab,
+    setActiveTab,
+    paywallOpen,
+    setPaywallOpen,
+    paywallReason,
+    setPaywallReason,
+    checkoutUrl,
+    setCheckoutUrl,
+    stripeConfigured,
+    setStripeConfigured,
+    hasBillingPortal,
+    setHasBillingPortal,
+    jarvisOpen,
+    setJarvisOpen,
+    charlieTab,
+    setCharlieTab,
+    authModalOpen,
+    setAuthModalOpen,
+    authPromptReason,
+    setAuthPromptReason,
+    completionCelebration,
+    setCompletionCelebration,
+    jarvisInitialPrompt,
+    setJarvisInitialPrompt,
+    liveVoiceOpen,
+    setLiveVoiceOpen,
+    habitsSheetOpen,
+    setHabitsSheetOpen,
+    routineBuilderOpen,
+    setRoutineBuilderOpen,
+    insightsSheetOpen,
+    setInsightsSheetOpen,
+    legalSheet,
+    setLegalSheet,
+    feedbackOpen,
+    setFeedbackOpen,
+    installModalOpen,
+    setInstallModalOpen,
+    captureOpen,
+    setCaptureOpen,
+    captureProjectId,
+    setCaptureProjectId,
+    captureDateKey,
+    setCaptureDateKey,
+    captureStartTime,
+    setCaptureStartTime,
+    shortcutsOpen,
+    setShortcutsOpen,
+    replayOnboarding,
+    setReplayOnboarding,
+    detailTaskTarget,
+    setDetailTaskTarget,
+    editingEventId,
+    setEditingEventId,
+    pendingFeedbackTarget,
+    setPendingFeedbackTarget,
+    recoveryOpen,
+    setRecoveryOpen,
+    recoveryOptions,
+    setRecoveryOptions,
+    recoveryContext,
+    setRecoveryContext,
+    applyingRecovery,
+    setApplyingRecovery,
+  } = useAppOverlayState();
+
   const pendingGuestActionRef = useRef<(() => void) | null>(null);
   const exitSavePromptShownRef = useRef(false);
-  const [completionCelebration, setCompletionCelebration] =
-    useState<CompletionCelebrationEvent | null>(null);
-  const [jarvisInitialPrompt, setJarvisInitialPrompt] = useState<string | null>(null);
-  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
-  const [habitsSheetOpen, setHabitsSheetOpen] = useState(false);
-  const [routineBuilderOpen, setRoutineBuilderOpen] = useState(false);
-  const [insightsSheetOpen, setInsightsSheetOpen] = useState(false);
-  const [legalSheet, setLegalSheet] = useState<{ open: boolean; tab: 'privacy' | 'terms' }>({
-    open: false,
-    tab: 'privacy',
-  });
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const momentumSavePromptShownRef = useRef(
+    readStorageString(STORAGE_KEYS.GUEST_MOMENTUM_PROMPTED, 'session') === '1'
+  );
   const [focusSession, setFocusSession] = useState<FocusSessionState | null>(() =>
     loadPersistedFocusSession()
   );
   const [focusExpanded, setFocusExpanded] = useState(false);
   const [focusNowMs, setFocusNowMs] = useState(() => Date.now());
-  const [captureOpen, setCaptureOpen] = useState(false);
-  const [captureProjectId, setCaptureProjectId] = useState<string | undefined>(undefined);
-  const [captureDateKey, setCaptureDateKey] = useState<string | undefined>(undefined);
-  const [captureStartTime, setCaptureStartTime] = useState<string | undefined>(undefined);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [replayOnboarding, setReplayOnboarding] = useState(false);
 
-  const detectStandalonePwa = useCallback(() => {
-    if (typeof window === 'undefined') return false;
-    return (
-      window.matchMedia?.('(display-mode: standalone)').matches ||
-      (window.navigator as { standalone?: boolean }).standalone === true
-    );
-  }, []);
-
-  const [activeSurface, setActiveSurface] = useState<AppSurface>(() => {
-    if (typeof window === 'undefined') return 'app';
-    return resolveAppSurface({
-      pathname: window.location.pathname,
-      search: window.location.search,
-      isStandalonePwa:
-        window.matchMedia?.('(display-mode: standalone)').matches ||
-        (window.navigator as { standalone?: boolean }).standalone === true,
-    });
-  });
+  // Surface routing (website / app / founder monitor)
+  const { activeSurface, setActiveSurface, openPromoWebsite, openAppSurface } = useSurfaceRouter();
 
   const {
     preference: themePreference,
@@ -305,47 +327,6 @@ export function usePrioritizeApp() {
     setPreference: setThemePreference,
     toggleQuickTheme,
   } = useAppTheme(activeSurface === 'founder_monitor' ? 'founder' : activeSurface);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onPopState = () => {
-      setActiveSurface(
-        resolveAppSurface({
-          pathname: window.location.pathname,
-          search: window.location.search,
-          isStandalonePwa: detectStandalonePwa(),
-        })
-      );
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [detectStandalonePwa]);
-
-  const openPromoWebsite = useCallback(() => {
-    setActiveSurface('website');
-    if (typeof window !== 'undefined') {
-      if (window.location.pathname !== '/') {
-        window.history.pushState(null, '', '/');
-      }
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-    }
-  }, []);
-
-  const openAppSurface = useCallback((query?: unknown) => {
-    setActiveSurface('app');
-    if (typeof window !== 'undefined') {
-      const cleanQuery =
-        typeof query === 'string' && query.trim().length > 0
-          ? query.startsWith('?')
-            ? query.trim()
-            : `?${query.trim()}`
-          : '';
-      const targetUrl = `/app${cleanQuery}`;
-      if (!window.location.pathname.startsWith('/app') || cleanQuery.length > 0) {
-        window.history.pushState(null, '', targetUrl);
-      }
-    }
-  }, []);
 
   interface UndoableSnapshot {
     tasks: WorkspaceState['tasks'];
@@ -370,75 +351,39 @@ export function usePrioritizeApp() {
   );
   const [activeAlarm, setActiveAlarm] = useState<TimeUpAlarmContext | null>(null);
   const [activeStartPing, setActiveStartPing] = useState<StartPingContext | null>(null);
-  const dismissedStartKeysRef = useRef<Set<string>>(new Set());
-  const dismissedEndKeysRef = useRef<Set<string>>(new Set());
-  const warnedEndKeysRef = useRef<Set<string>>(new Set());
-  const snoozedUntilRef = useRef<Map<string, number>>(new Map());
-  const lastAlarmedKeyRef = useRef<string | null>(null);
-  const [detailTaskTarget, setDetailTaskTarget] = useState<{
-    taskId: string;
-    blockId?: string;
-  } | null>(null);
-  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const initialExecRefs = useRef<ReturnType<typeof hydrateExecutionRefsFromSession> | null>(null);
+  if (initialExecRefs.current === null) {
+    initialExecRefs.current = hydrateExecutionRefsFromSession(
+      formatLocalDateKey(Date.now()),
+      Date.now()
+    );
+  }
+  const dismissedStartKeysRef = useRef<Set<string>>(initialExecRefs.current.dismissedStartKeys);
+  const dismissedEndKeysRef = useRef<Set<string>>(initialExecRefs.current.dismissedEndKeys);
+  const warnedEndKeysRef = useRef<Set<string>>(initialExecRefs.current.warnedEndKeys);
+  const snoozedUntilRef = useRef<Map<string, number>>(initialExecRefs.current.snoozedUntil);
+  const lastAlarmedKeyRef = useRef<string | null>(initialExecRefs.current.lastAlarmedKey);
+  const [hasLiveActiveSlot, setHasLiveActiveSlot] = useState(false);
   const [feedbackEntries, setFeedbackEntries] = useState<TaskFeedbackEntry[]>(() =>
     loadExecutionFeedbackEntries()
   );
   const [identityProfile, setIdentityProfile] = useState<PersonalIdentityProfile>(() =>
     loadPersonalIdentityProfile()
   );
-  const [pendingFeedbackTarget, setPendingFeedbackTarget] =
-    useState<TaskFeedbackTarget | null>(null);
   const [completedEventIds, setCompletedEventIds] = useState<Set<string>>(() => {
-    if (typeof window === 'undefined') return new Set<string>();
-    try {
-      const saved =
-        window.localStorage.getItem('prioritize_completed_events_v1') ??
-        window.sessionStorage.getItem('prioritize_completed_events_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return new Set<string>(parsed);
-      }
-    } catch {
-      // Ignore storage issues
-    }
-    return new Set<string>();
+    const savedLocal = readStorageJson<string[] | null>(STORAGE_KEYS.COMPLETED_EVENTS, null, 'local');
+    const savedSession = readStorageJson<string[] | null>(STORAGE_KEYS.COMPLETED_EVENTS, null, 'session');
+    const list = Array.isArray(savedLocal) ? savedLocal : Array.isArray(savedSession) ? savedSession : [];
+    return new Set<string>(list);
   });
   const [missedRoutineKeys, setMissedRoutineKeys] = useState<Set<string>>(() => {
-    if (typeof window === 'undefined') return new Set<string>();
-    try {
-      const saved = window.localStorage.getItem('prioritize_missed_routines_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return new Set<string>(parsed);
-      }
-    } catch {
-      // Ignore storage issues
-    }
-    return new Set<string>();
+    const list = readStorageJson<string[]>(STORAGE_KEYS.MISSED_ROUTINES, [], 'local');
+    return new Set<string>(Array.isArray(list) ? list : []);
   });
   const [missedEventIds, setMissedEventIds] = useState<Set<string>>(() => {
-    if (typeof window === 'undefined') return new Set<string>();
-    try {
-      const saved = window.localStorage.getItem('prioritize_missed_events_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return new Set<string>(parsed);
-      }
-    } catch {
-      // Ignore storage issues
-    }
-    return new Set<string>();
+    const list = readStorageJson<string[]>(STORAGE_KEYS.MISSED_EVENTS, [], 'local');
+    return new Set<string>(Array.isArray(list) ? list : []);
   });
-
-  // Recovery sheet state
-  const [recoveryOpen, setRecoveryOpen] = useState(false);
-  const [recoveryOptions, setRecoveryOptions] = useState<RecoveryOption[]>([]);
-  const [recoveryContext, setRecoveryContext] = useState<{
-    triggerType: TriggerType;
-    focusTaskId?: string;
-    updatedRemaining?: number;
-  } | null>(null);
-  const [applyingRecovery, setApplyingRecovery] = useState(false);
 
   const [liveTick, setLiveTick] = useState(() => Date.now());
   const nowMsRef = useRef<number>(Date.now());
@@ -475,6 +420,25 @@ export function usePrioritizeApp() {
   const [savingOnboarding, setSavingOnboarding] = useState(false);
   const previewModeRef = useRef(previewMode);
   previewModeRef.current = previewMode;
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  const refreshSeqRef = useRef(0);
+  const refreshAbortRef = useRef<AbortController | null>(null);
+  const todayKeyRef = useRef<string>(formatLocalDateKey(Date.now()));
+
+  const persistExecutionSession = useCallback(() => {
+    persistExecutionRefsToSession(
+      todayKeyRef.current,
+      {
+        dismissedStartKeys: dismissedStartKeysRef.current,
+        dismissedEndKeys: dismissedEndKeysRef.current,
+        warnedEndKeys: warnedEndKeysRef.current,
+        snoozedUntil: snoozedUntilRef.current,
+        lastAlarmedKey: lastAlarmedKeyRef.current,
+      },
+      nowMsRef.current
+    );
+  }, []);
 
   const clearTransientExecutionState = useCallback(() => {
     setFocusSession(null);
@@ -487,6 +451,7 @@ export function usePrioritizeApp() {
     warnedEndKeysRef.current = new Set();
     snoozedUntilRef.current = new Map();
     lastAlarmedKeyRef.current = null;
+    clearExecutionSession();
     persistFocusSession(null);
   }, []);
 
@@ -509,15 +474,20 @@ export function usePrioritizeApp() {
     setInsightsSheetOpen(false);
   }, [clearTransientExecutionState]);
 
-  // Keep a crisp 1s live clock tick inside the app surface, pausing on marketing website or hidden tabs to save CPU/battery
+  // Only tick at 1s when an active countdown timer is visible; use a calm 15s clock otherwise
   useEffect(() => {
     if (activeSurface !== 'app') return;
+    const needsPerSecondTick =
+      !replayOnboarding &&
+      Boolean(workspace?.user.hasCompletedOnboarding) &&
+      (Boolean(focusSession?.isRunning) || (activeTab === 'home' && hasLiveActiveSlot));
+    const intervalMs = needsPerSecondTick ? 1_000 : 15_000;
     setLiveTick(Date.now());
     const tick = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       setLiveTick(Date.now());
     };
-    const id = window.setInterval(tick, 1_000);
+    const id = window.setInterval(tick, intervalMs);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         setLiveTick(Date.now());
@@ -528,21 +498,36 @@ export function usePrioritizeApp() {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [activeSurface]);
+  }, [
+    activeSurface,
+    activeTab,
+    replayOnboarding,
+    workspace?.user.hasCompletedOnboarding,
+    focusSession?.isRunning,
+    hasLiveActiveSlot,
+  ]);
 
   // Persist active focus session so it survives tab switches, app switches, and page reloads
   useEffect(() => {
     persistFocusSession(focusSession);
   }, [focusSession]);
 
-  // Persist local preview workspace so mobile browser backgrounding never loses active tasks/timers
+  // Debounce local preview workspace serialization so rapid taps never stall the main thread
   useEffect(() => {
     if (!previewMode || firebaseUser || !workspace) return;
-    try {
-      window.localStorage.setItem('prioritize_local_workspace_v1', JSON.stringify(workspace));
-    } catch {
-      // Ignore storage quota issues
-    }
+    const writeLocalWorkspace = () => {
+      try {
+        window.localStorage.setItem('prioritize_local_workspace_v1', JSON.stringify(workspace));
+      } catch {
+        // Ignore storage quota issues
+      }
+    };
+    const timer = window.setTimeout(writeLocalWorkspace, 400);
+    window.addEventListener('pagehide', writeLocalWorkspace);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', writeLocalWorkspace);
+    };
   }, [previewMode, firebaseUser, workspace]);
 
   // All tools are currently included for free as built-in add-ons for every user.
@@ -760,7 +745,22 @@ export function usePrioritizeApp() {
   }, [previewMode, useAnchoredDemoClock, previewAnchorMinutes, liveTick]);
   nowMsRef.current = nowMs;
 
-  const todayKey = useMemo(() => formatLocalDateKey(nowMs), [nowMs]);
+  const nowMinuteMs = Math.floor(nowMs / MS_PER_MIN) * MS_PER_MIN;
+  const todayKey = useMemo(() => formatLocalDateKey(nowMinuteMs), [nowMinuteMs]);
+  todayKeyRef.current = todayKey;
+
+  // Re-hydrate day-scoped alarm dismissals cleanly if the local calendar day rolls over
+  const hydratedDayKeyRef = useRef<string>(todayKey);
+  useEffect(() => {
+    if (hydratedDayKeyRef.current === todayKey) return;
+    hydratedDayKeyRef.current = todayKey;
+    const next = hydrateExecutionRefsFromSession(todayKey, nowMsRef.current);
+    dismissedStartKeysRef.current = next.dismissedStartKeys;
+    dismissedEndKeysRef.current = next.dismissedEndKeys;
+    warnedEndKeysRef.current = next.warnedEndKeys;
+    snoozedUntilRef.current = next.snoozedUntil;
+    lastAlarmedKeyRef.current = next.lastAlarmedKey;
+  }, [todayKey]);
 
   const getFreshToken = useCallback(async (): Promise<string> => {
     if (!firebaseUser) throw new Error('Not signed in');
@@ -777,12 +777,26 @@ export function usePrioritizeApp() {
       if (switchedAccount) {
         resetAllUserStateInMemory();
       }
-      setWorkspaceLoading(true);
+      refreshAbortRef.current?.abort();
+      const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      refreshAbortRef.current = abortController;
+      const seq = ++refreshSeqRef.current;
+
+      const isInitialHydration = !workspaceRef.current || switchedAccount;
+      if (isInitialHydration) {
+        setWorkspaceLoading(true);
+      }
       setWorkspaceLoadError(null);
       try {
         const token = await targetUser.getIdToken();
+        if (isStaleRequestSeq(seq, refreshSeqRef.current) || abortController?.signal.aborted) {
+          return;
+        }
         idTokenRef.current = token;
-        const data = await fetchWorkspace(token, getBrowserTimezone());
+        const data = await fetchWorkspace(token, getBrowserTimezone(), abortController?.signal);
+        if (isStaleRequestSeq(seq, refreshSeqRef.current) || abortController?.signal.aborted) {
+          return;
+        }
         try {
           window.localStorage.removeItem('prioritize_local_workspace_v1');
         } catch {
@@ -833,11 +847,19 @@ export function usePrioritizeApp() {
           return data.tasks.some((t) => t.id === prev.taskId) ? prev : null;
         });
       } catch (err) {
+        if (
+          isStaleRequestSeq(seq, refreshSeqRef.current) ||
+          (err instanceof ApiError && err.code === 'ABORTED')
+        ) {
+          return;
+        }
         const message = (err as Error).message || 'Could not load your schedule.';
         setWorkspaceLoadError(message);
         toast.error(message);
       } finally {
-        setWorkspaceLoading(false);
+        if (!isStaleRequestSeq(seq, refreshSeqRef.current)) {
+          setWorkspaceLoading(false);
+        }
       }
     },
     [firebaseUser, resetAllUserStateInMemory]
@@ -1275,25 +1297,37 @@ export function usePrioritizeApp() {
     return list.sort((a, b) => a.startMs - b.startMs);
   }, [workspace, todayKey, taskMetaMap, completedRoutineKeys, completedEventIds, missedRoutineKeys, missedEventIds]);
 
+  useEffect(() => {
+    const activeNow = todayExecutionSlots.some(
+      (s) =>
+        (s.itemType ?? 'task') === 'task' &&
+        !s.isCompleted &&
+        !s.isMissed &&
+        nowMinuteMs >= s.startMs &&
+        nowMinuteMs < s.endMs
+    );
+    setHasLiveActiveSlot((prev) => (prev === activeNow ? prev : activeNow));
+  }, [todayExecutionSlots, nowMinuteMs]);
+
   const charlieScheduleContext = useMemo<CharlieScheduleContext | null>(() => {
     if (!workspace) return null;
-    const nowHour = new Date(nowMs).getHours();
+    const nowHour = new Date(nowMinuteMs).getHours();
     // Only count Focus Tasks toward daily task progress & overdue alerts (exclude anchors & lifestyle routines)
     const focusTaskSlots = todayExecutionSlots.filter((s) => (s.itemType ?? 'task') === 'task');
     const totalTodayCount = focusTaskSlots.length;
     const completedTodayCount = focusTaskSlots.filter((s) => s.isCompleted).length;
     const overdueCount = focusTaskSlots.filter(
-      (s) => !s.isCompleted && !s.isMissed && s.endMs < nowMs
+      (s) => !s.isCompleted && !s.isMissed && s.endMs < nowMinuteMs
     ).length;
     const inboxCount = workspace.tasks.filter(
       (t) => t.status === 'INBOX' || t.status === 'READY'
     ).length;
     const nextUpcoming =
       focusTaskSlots.find(
-        (s) => !s.isCompleted && !s.isMissed && s.startMs > nowMs
+        (s) => !s.isCompleted && !s.isMissed && s.startMs > nowMinuteMs
       ) ?? null;
     const nextBlockStartsInMinutes = nextUpcoming
-      ? Math.max(1, Math.round((nextUpcoming.startMs - nowMs) / MS_PER_MIN))
+      ? Math.max(1, Math.round((nextUpcoming.startMs - nowMinuteMs) / MS_PER_MIN))
       : null;
 
     return {
@@ -1308,7 +1342,7 @@ export function usePrioritizeApp() {
       isFocusActive: Boolean(focusSession),
       activeTab,
     };
-  }, [workspace, todayExecutionSlots, nowMs, capacity.remainingFreeMinutes, focusSession, activeTab]);
+  }, [workspace, todayExecutionSlots, nowMinuteMs, capacity.remainingFreeMinutes, focusSession, activeTab]);
 
   // Continuous 24-Hour Autopilot Execution Engine: fires Start Alarm + End-of-Slot Banking Alarm + 5-min heads-up
   useEffect(() => {
@@ -1329,6 +1363,7 @@ export function usePrioritizeApp() {
 
     if (result.headsUpWarningSlot) {
       warnedEndKeysRef.current.add(result.headsUpWarningSlot.key);
+      persistExecutionSession();
       playHeadsUpChime();
       const upNextLabel = result.nextSlot
         ? `Up next: ${result.nextSlot.title} at ${formatTimeShort(result.nextSlot.startMs)}`
@@ -1383,6 +1418,7 @@ export function usePrioritizeApp() {
     activeStartPing,
     activeAlarm,
     useAnchoredDemoClock,
+    persistExecutionSession,
   ]);
 
   // --- AUTH HANDLERS ---
@@ -2000,6 +2036,15 @@ export function usePrioritizeApp() {
       setRecoveryOpen(true);
     },
     [workspace, todayKey, nowMs]
+  );
+
+  const openRecoveryWithOptions = useCallback(
+    (options: RecoveryOption[], triggerType: TriggerType) => {
+      setRecoveryOptions(options);
+      setRecoveryContext({ triggerType });
+      setRecoveryOpen(true);
+    },
+    []
   );
 
   // --- ONBOARDING & SEEDING ---
@@ -3216,6 +3261,8 @@ export function usePrioritizeApp() {
       }
       if (targetDateKey > todayKey) {
         openContextualAuth('schedule_future');
+      } else {
+        maybePromptFirstMomentumAuth();
       }
       return;
     }
@@ -3675,6 +3722,7 @@ export function usePrioritizeApp() {
         });
       }
       finishFocusSessionCleanly();
+      maybePromptFirstMomentumAuth();
       return;
     }
 
@@ -4047,19 +4095,27 @@ export function usePrioritizeApp() {
 
   // --- APPLY RECOVERY & UNDO ---
   const handleUndoDecision = async (decisionId: string) => {
-    if (!workspace || !isOnline) return;
+    if (!isOnline) return;
     if (previewMode || !firebaseUser) {
-      const rec = workspace.decisionRecords.find((d) => d.id === decisionId);
-      if (!rec || rec.undoneAt || !rec.previousSnapshot) return;
-      setWorkspace({
-        ...workspace,
-        blocks: rec.previousSnapshot.blocks,
-        user: { ...workspace.user, scheduleVersion: workspace.user.scheduleVersion + 1 },
-        decisionRecords: workspace.decisionRecords.map((d) =>
-          d.id === decisionId ? { ...d, undoneAt: new Date().toISOString() } : d
-        ),
+      let restored = false;
+      setWorkspace((prev) => {
+        if (!prev) return prev;
+        const rec = prev.decisionRecords.find((d) => d.id === decisionId);
+        if (!rec || rec.undoneAt || !rec.previousSnapshot) return prev;
+        restored = true;
+        return {
+          ...prev,
+          blocks: rec.previousSnapshot.blocks,
+          user: { ...prev.user, scheduleVersion: prev.user.scheduleVersion + 1 },
+          decisionRecords: prev.decisionRecords.map((d) =>
+            d.id === decisionId ? { ...d, undoneAt: new Date().toISOString() } : d
+          ),
+        };
       });
-      toast.success('Previous schedule restored');
+      if (restored) {
+        playSfx('undo');
+        toast.success('Previous schedule restored');
+      }
       return;
     }
 
@@ -4069,18 +4125,28 @@ export function usePrioritizeApp() {
       token,
     });
     await refreshFromServer();
+    playSfx('undo');
     toast.success('Previous schedule restored');
   };
 
-  const handleApplyRecovery = async (option: RecoveryOption) => {
-    if (!workspace || !recoveryContext || !isOnline) return;
+  const handleApplyRecovery = async (
+    option: RecoveryOption,
+    contextOverride?: {
+      triggerType: TriggerType;
+      focusTaskId?: string;
+      updatedRemaining?: number;
+    }
+  ) => {
+    const effectiveContext = contextOverride ?? recoveryContext;
+    if (!workspace || !effectiveContext || !isOnline) return;
     setApplyingRecovery(true);
     try {
       if (previewMode || !firebaseUser) {
+        const beforeSnap = captureUndoSnapshot(workspace);
         const decisionId = makeUuid();
         const newDecision: DecisionRecord = {
           id: decisionId,
-          triggerType: recoveryContext.triggerType,
+          triggerType: effectiveContext.triggerType,
           affectedBlockIds: option.proposedBlocks.map((b) => b.id),
           protectedEventIds: option.protectedEventIds,
           chosenStrategy: option.strategy,
@@ -4092,27 +4158,34 @@ export function usePrioritizeApp() {
           createdAt: new Date(nowMs).toISOString(),
         };
 
-        setWorkspace({
+        const nextTasks =
+          effectiveContext.focusTaskId && effectiveContext.updatedRemaining
+            ? workspace.tasks.map((t) =>
+                t.id === effectiveContext.focusTaskId
+                  ? { ...t, remainingMinutes: effectiveContext.updatedRemaining! }
+                  : t
+              )
+            : workspace.tasks;
+
+        const nextWorkspace: WorkspaceState = {
           ...workspace,
           user: { ...workspace.user, scheduleVersion: workspace.user.scheduleVersion + 1 },
           blocks: option.proposedBlocks,
-          tasks:
-            recoveryContext.focusTaskId && recoveryContext.updatedRemaining
-              ? workspace.tasks.map((t) =>
-                  t.id === recoveryContext.focusTaskId
-                    ? { ...t, remainingMinutes: recoveryContext.updatedRemaining! }
-                    : t
-                )
-              : workspace.tasks,
+          tasks: nextTasks,
           decisionRecords: [newDecision, ...workspace.decisionRecords],
-        });
+        };
+
+        const afterSnap = captureUndoSnapshot(nextWorkspace);
+        recordUndoableChange('Schedule rescue', beforeSnap, afterSnap);
+        setWorkspace(nextWorkspace);
 
         setRecoveryOpen(false);
         setFocusExpanded(false);
-        toast.success('Recovery plan applied', {
+        toast.success('Schedule rescued cleanly', {
+          description: option.explanation.whatChanged,
           action: {
             label: 'Undo',
-            onClick: () => handleUndoDecision(decisionId),
+            onClick: () => handleUndoRef.current(),
           },
         });
         return;
@@ -4124,7 +4197,7 @@ export function usePrioritizeApp() {
         token,
         body: {
           scheduleVersion: workspace.user.scheduleVersion,
-          triggerType: recoveryContext.triggerType,
+          triggerType: effectiveContext.triggerType,
           chosenStrategy: option.strategy,
           protectedEventIds: option.protectedEventIds,
           reasonCodes: option.reasonCodes,
@@ -4140,10 +4213,10 @@ export function usePrioritizeApp() {
             isLocked: b.isLocked,
           })),
           updatedTaskRemaining:
-            recoveryContext.focusTaskId && recoveryContext.updatedRemaining
+            effectiveContext.focusTaskId && effectiveContext.updatedRemaining
               ? {
-                  taskId: recoveryContext.focusTaskId,
-                  remainingMinutes: recoveryContext.updatedRemaining,
+                  taskId: effectiveContext.focusTaskId,
+                  remainingMinutes: effectiveContext.updatedRemaining,
                 }
               : undefined,
         },
@@ -4152,14 +4225,15 @@ export function usePrioritizeApp() {
       setRecoveryOpen(false);
       setFocusExpanded(false);
       await refreshFromServer();
-      toast.success('Recovery plan applied', {
+      toast.success('Schedule rescued cleanly', {
+        description: option.explanation.whatChanged,
         action: {
           label: 'Undo',
-          onClick: () => handleUndoDecision(res.decisionId),
+          onClick: () => void handleUndoDecision(res.decisionId),
         },
       });
     } catch (err) {
-      toast.error((err as Error).message || 'Could not apply recovery plan');
+      toast.error((err as Error).message || 'Could not apply schedule rescue');
       if (!previewMode && firebaseUser) await refreshFromServer();
     } finally {
       setApplyingRecovery(false);
@@ -4252,6 +4326,19 @@ export function usePrioritizeApp() {
     },
     []
   );
+
+  const maybePromptFirstMomentumAuth = useCallback(() => {
+    if (firebaseUser && !previewMode) return;
+    if (useAnchoredDemoClock) return;
+    if (momentumSavePromptShownRef.current) return;
+    momentumSavePromptShownRef.current = true;
+    try {
+      window.sessionStorage?.setItem('prioritize_guest_momentum_prompted', '1');
+    } catch {
+      // Ignore storage quota / private mode restrictions
+    }
+    openContextualAuth('first_momentum');
+  }, [firebaseUser, previewMode, useAnchoredDemoClock, openContextualAuth]);
 
   const handleContinueAuthLocally = useCallback(() => {
     setAuthModalOpen(false);
@@ -4471,6 +4558,7 @@ export function usePrioritizeApp() {
       dismissedStartKeysRef.current.delete(`routine:${todayRoutineKey}`);
       dismissedEndKeysRef.current.delete(`routine:${todayRoutineKey}`);
       warnedEndKeysRef.current.delete(`routine:${todayRoutineKey}`);
+      persistExecutionSession();
     }
     setWorkspace((prev) =>
       prev
@@ -4745,6 +4833,7 @@ export function usePrioritizeApp() {
           onClick: () => handleUndoRef.current(),
         },
       });
+      maybePromptFirstMomentumAuth();
       return;
     }
     if (!isOnline) {
@@ -5185,6 +5274,9 @@ export function usePrioritizeApp() {
   const handleSubmitAlarmReflection = async (payload: TimeUpReflectionPayload) => {
     if (!activeAlarm) return;
     const currentAlarm = activeAlarm;
+    dismissedStartKeysRef.current.add(`block:${currentAlarm.blockId}`);
+    dismissedEndKeysRef.current.add(`block:${currentAlarm.blockId}`);
+    persistExecutionSession();
     setActiveAlarm(null);
     setFocusSession(null);
     setFocusExpanded(false);
@@ -5281,7 +5373,7 @@ export function usePrioritizeApp() {
     activeFocusBlock, activeFocusTask, effectiveFocusSession,
     focusSecondsLeft, isShowingFullFocus, isCurvedPurpleHeader,
     activeAlarm, setActiveAlarm, activeStartPing, setActiveStartPing,
-    dismissedStartKeysRef, dismissedEndKeysRef, snoozedUntilRef,
+    dismissedStartKeysRef, dismissedEndKeysRef, snoozedUntilRef, persistExecutionSession,
     completionCelebration, handleDismissCelebration,
     charlieScheduleContext, todayExecutionSlots,
     detailTaskTarget, setDetailTaskTarget, detailTask, detailBlock, detailProject, detailMeta,
@@ -5305,7 +5397,7 @@ export function usePrioritizeApp() {
     handleSaveBlueprintWithGoogle, handleSaveBlueprintWithFacebook,
     handleSaveBlueprintWithEmailPassword, handleStartBlueprintLocally,
     handleSignOut, handleLoadSampleDay,
-    openCaptureSheet, openLiveVoiceModal, openRecoveryFlow,
+    openCaptureSheet, openLiveVoiceModal, openRecoveryFlow, openRecoveryWithOptions,
     handleStartFocus, handleStartRoutineSlot, handleToggleFocusPause,
     handleSelectFocusSubtask, handleCompleteBlock, handleTriggerAlarmNow,
     handleToggleSubtask, handleAddSubtask,

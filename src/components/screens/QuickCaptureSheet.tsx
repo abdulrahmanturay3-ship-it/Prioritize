@@ -494,9 +494,10 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ({
             <button
               type="button"
               onClick={() => setShowChecklist((v) => !v)}
-              className="text-xs font-extrabold text-[#5B4BE7] hover:text-[#4332C8] inline-flex items-center gap-1.5 cursor-pointer"
+              aria-expanded={showChecklist}
+              className="min-h-[40px] px-3 rounded-xl bg-[#F7F6FF] hover:bg-[#ECE9FF] border border-[#E7E3FA] text-xs font-extrabold text-[#5B4BE7] hover:text-[#4332C8] inline-flex items-center gap-1.5 transition cursor-pointer"
             >
-              <ListChecks className="w-3.5 h-3.5" />
+              <ListChecks className="w-4 h-4" />
               <span>{showChecklist ? 'Hide checklist steps' : 'Add checklist steps'}</span>
             </button>
 
@@ -611,8 +612,10 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ({
               <button
                 type="button"
                 onClick={() => setScheduleNow((v) => !v)}
-                className={`text-[11px] font-extrabold shrink-0 cursor-pointer ${
-                  scheduleNow ? 'text-[#5B4BE7]' : 'text-[#767894]'
+                className={`min-h-[36px] px-3 rounded-xl text-[11px] font-extrabold shrink-0 border transition cursor-pointer ${
+                  scheduleNow
+                    ? 'bg-[#F3F1FF] border-[#DED9FA] text-[#5B4BE7]'
+                    : 'bg-[#F7F6FF] border-[#E8E6F5] text-[#52546E]'
                 }`}
               >
                 {scheduleNow ? 'Place on timeline' : 'Save to Inbox'}
@@ -675,7 +678,7 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ({
                       triggerHaptic('select');
                       setUseExactStartTime(false);
                     }}
-                    className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                    className={`min-h-[36px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
                       !useExactStartTime ? 'bg-[#5B4BE7] text-white shadow-2xs' : 'text-[#52546E]'
                     }`}
                   >
@@ -689,7 +692,7 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ({
                       triggerHaptic('select');
                       setUseExactStartTime(true);
                     }}
-                    className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                    className={`min-h-[36px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
                       useExactStartTime ? 'bg-[#5B4BE7] text-white shadow-2xs' : 'text-[#52546E]'
                     }`}
                   >
@@ -744,13 +747,13 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ({
         {/* Duration */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold text-[#1A1B2E]">Duration</span>
+            <span className="text-xs font-extrabold text-[#1A1B2E]">How long?</span>
             <button
               type="button"
               onClick={() => setShowCustomDuration((v) => !v)}
-              className="text-[11px] font-extrabold text-[#5B4BE7] cursor-pointer"
+              className="min-h-[36px] px-3 rounded-xl bg-[#F7F6FF] hover:bg-[#ECE9FF] border border-[#E7E3FA] text-[11px] font-extrabold text-[#5B4BE7] transition cursor-pointer"
             >
-              {showCustomDuration ? 'Use presets' : `Custom (${formatDurationHuman(estimateMinutes)})`}
+              {showCustomDuration ? 'Quick times' : `Custom (${formatDurationHuman(estimateMinutes)})`}
             </button>
           </div>
 

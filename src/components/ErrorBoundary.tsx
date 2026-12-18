@@ -1,9 +1,11 @@
 import React from 'react';
 import { RefreshCw, ShieldAlert } from 'lucide-react';
+import { attemptChunkReloadOnce, isDynamicImportError } from '../lib/lazyWithRetry';
 
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
+  isChunkError: boolean;
 }
 
 export class ErrorBoundary extends React.Component<
@@ -12,22 +14,26 @@ export class ErrorBoundary extends React.Component<
 > {
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false, message: '' };
+    this.state = { hasError: false, message: '', isChunkError: false };
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
       message: error?.message || 'An unexpected rendering issue occurred.',
+      isChunkError: isDynamicImportError(error),
     };
   }
 
   componentDidCatch(error: Error) {
+    if (isDynamicImportError(error) && attemptChunkReloadOnce()) {
+      return;
+    }
     console.error('Prioritize UI boundary caught error:', error?.message);
   }
 
   handleReload = () => {
-    this.setState({ hasError: false, message: '' });
+    this.setState({ hasError: false, message: '', isChunkError: false });
     if (typeof window !== 'undefined') {
       window.location.reload();
     }
@@ -43,10 +49,14 @@ export class ErrorBoundary extends React.Component<
             </div>
             <div className="space-y-1.5">
               <h1 className="text-lg font-extrabold text-[#1A1B2E]">
-                Something paused unexpectedly
+                {this.state.isChunkError
+                  ? 'A fresh update is ready'
+                  : 'Something paused unexpectedly'}
               </h1>
               <p className="text-xs text-[#52546E] leading-relaxed">
-                Your schedule and tasks are safe. Reload Prioritize to pick up right where you left off.
+                {this.state.isChunkError
+                  ? 'Prioritize updated in the background. Tap below to load the latest version—your day and tasks are safe.'
+                  : 'Your schedule and tasks are safe. Reload Prioritize to pick up right where you left off.'}
               </p>
             </div>
             <button

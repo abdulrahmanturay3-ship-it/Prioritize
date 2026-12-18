@@ -1,11 +1,10 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { BottomSheet } from '../../components/primitives/BottomSheet';
-import { FeedbackSheet, LegalSheet } from '../../components/LegalAndFeedbackSheets';
-import { InstallPrioritizeModal } from '../../components/InstallPrioritizeModal';
-import { AuthAccountModal } from '../../components/AuthAccountModal';
 import { getContextualAuthCopy } from '../../domain/guestAuthPrompt';
-import { EventEditSheet } from '../timeline/EventEditSheet';
+import type { FixedEvent, Project, ScheduleBlock, Task } from '../../domain/types';
+import type { RichTaskMeta } from '../../domain/taskMeta';
 import type { PrioritizeAppController } from '../../hooks/usePrioritizeApp';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
 
 function useHasEverOpened(isOpen: boolean): boolean {
   const [everOpened, setEverOpened] = useState(isOpen);
@@ -15,42 +14,67 @@ function useHasEverOpened(isOpen: boolean): boolean {
   return isOpen || everOpened;
 }
 
-const QuickCaptureSheet = lazy(() =>
+const QuickCaptureSheet = lazyWithRetry(() =>
   import('../../components/screens/QuickCaptureSheet').then((m) => ({
     default: m.QuickCaptureSheet,
   }))
 );
-const TaskDetailSheet = lazy(() =>
+const TaskDetailSheet = lazyWithRetry(() =>
   import('../../components/screens/TaskDetailSheet').then((m) => ({
     default: m.TaskDetailSheet,
   }))
 );
-const RecoverySheet = lazy(() =>
+const EventEditSheet = lazyWithRetry(() =>
+  import('../timeline/EventEditSheet').then((m) => ({
+    default: m.EventEditSheet,
+  }))
+);
+const RecoverySheet = lazyWithRetry(() =>
   import('../../components/screens/RecoverySheet').then((m) => ({
     default: m.RecoverySheet,
   }))
 );
-const PaywallSheet = lazy(() =>
+const PaywallSheet = lazyWithRetry(() =>
   import('../../components/PaywallSheet').then((m) => ({ default: m.PaywallSheet }))
 );
-const HabitsProSheet = lazy(() =>
+const HabitsProSheet = lazyWithRetry(() =>
   import('../../components/screens/HabitsProSheet').then((m) => ({
     default: m.HabitsProSheet,
   }))
 );
-const RoutineBuilderSheet = lazy(() =>
+const RoutineBuilderSheet = lazyWithRetry(() =>
   import('../../components/screens/RoutineBuilderSheet').then((m) => ({
     default: m.RoutineBuilderSheet,
   }))
 );
-const AnalyticsView = lazy(() =>
+const AnalyticsView = lazyWithRetry(() =>
   import('../../components/screens/AnalyticsView').then((m) => ({
     default: m.AnalyticsView,
   }))
 );
-const TaskFeedbackSheet = lazy(() =>
+const TaskFeedbackSheet = lazyWithRetry(() =>
   import('../../components/TaskFeedbackSheet').then((m) => ({
     default: m.TaskFeedbackSheet,
+  }))
+);
+const LegalSheet = lazyWithRetry(() =>
+  import('../../components/LegalAndFeedbackSheets').then((m) => ({
+    default: m.LegalSheet,
+  }))
+);
+const FeedbackSheet = lazyWithRetry(() =>
+  import('../../components/LegalAndFeedbackSheets').then((m) => ({
+    default: m.FeedbackSheet,
+  }))
+);
+const InstallPrioritizeModal = lazyWithRetry(() =>
+  import('../../components/InstallPrioritizeModal').then((m) => ({
+    default: m.InstallPrioritizeModal,
+  }))
+);
+const AuthAccountModal = lazyWithRetry(() =>
+  import('../../components/AuthAccountModal').then((m) => ({
+    default: m.AuthAccountModal,
   }))
 );
 
@@ -58,16 +82,23 @@ const SHORTCUT_ITEMS: ReadonlyArray<{ keys: string[]; label: string }> = [
   { keys: ['N'], label: 'Add a new task or event' },
   { keys: ['Ctrl / ⌘', 'Z'], label: 'Undo last edit, delete, or completion' },
   { keys: ['Ctrl / ⌘', 'Shift', 'Z'], label: 'Redo undone change' },
-  { keys: ['1'], label: 'Go to Today timeline' },
+  { keys: ['1'], label: "Go to Today's plan" },
   { keys: ['2'], label: 'Go to Calendar' },
-  { keys: ['3'], label: 'Go to Inbox & Upcoming' },
+  { keys: ['3'], label: 'Go to Waiting List & Next 7 Days' },
   { keys: ['4'], label: 'Go to Dashboard' },
   { keys: ['←', '→', '↑', '↓'], label: 'Move between dates in Calendar' },
   { keys: ['T'], label: 'Jump to Today in Calendar' },
   { keys: ['Space'], label: 'Pause or resume active Focus timer' },
-  { keys: ['Esc'], label: 'Close any open modal or sheet' },
+  { keys: ['Esc'], label: 'Close any open window' },
   { keys: ['?'], label: 'Open this shortcuts guide' },
 ];
+
+interface CachedTaskDetail {
+  task: Task | null;
+  block: ScheduleBlock | null;
+  project: Project | null;
+  meta: RichTaskMeta | null;
+}
 
 interface AppSheetsLayerProps {
   app: PrioritizeAppController;
@@ -86,36 +117,56 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
   const mountHabits = useHasEverOpened(app.habitsSheetOpen);
   const mountRoutines = useHasEverOpened(app.routineBuilderOpen);
   const mountInsights = useHasEverOpened(app.insightsSheetOpen);
+  const mountLegal = useHasEverOpened(app.legalSheet.open);
+  const mountFeedback = useHasEverOpened(app.feedbackOpen);
+  const mountInstall = useHasEverOpened(app.installModalOpen);
+  const mountAuth = useHasEverOpened(app.authModalOpen);
 
-  // Cache the last active task/event so closing TaskDetailSheet / EventEditSheet glides down cleanly
-  const lastDetailRef = useRef({
+  // Cache the last open task/event in state via effect so closing animations stay smooth
+  // without mutating refs during render.
+  const [cachedDetail, setCachedDetail] = useState<CachedTaskDetail>({
     task: app.detailTask,
     block: app.detailBlock,
     project: app.detailProject,
     meta: app.detailMeta,
   });
-  if (app.detailTask) {
-    lastDetailRef.current = {
-      task: app.detailTask,
-      block: app.detailBlock,
-      project: app.detailProject,
-      meta: app.detailMeta,
-    };
-  }
-  const lastEventRef = useRef(app.editingEvent);
-  if (app.editingEvent) {
-    lastEventRef.current = app.editingEvent;
-  }
+  useEffect(() => {
+    if (app.detailTask) {
+      setCachedDetail({
+        task: app.detailTask,
+        block: app.detailBlock,
+        project: app.detailProject,
+        meta: app.detailMeta,
+      });
+    }
+  }, [app.detailTask, app.detailBlock, app.detailProject, app.detailMeta]);
+
+  const [cachedEvent, setCachedEvent] = useState<FixedEvent | null>(app.editingEvent);
+  useEffect(() => {
+    if (app.editingEvent) {
+      setCachedEvent(app.editingEvent);
+    }
+  }, [app.editingEvent]);
 
   if (!workspace) return null;
 
-  const activeOrLastDetail = app.detailTask ? lastDetailRef.current : lastDetailRef.current;
-  const activeOrLastEvent = app.editingEvent ?? lastEventRef.current;
+  const activeOrLastDetail: CachedTaskDetail = app.detailTask
+    ? {
+        task: app.detailTask,
+        block: app.detailBlock,
+        project: app.detailProject,
+        meta: app.detailMeta,
+      }
+    : cachedDetail;
+  const activeOrLastEvent = app.editingEvent ?? cachedEvent;
+  const authCopy = mountAuth
+    ? getContextualAuthCopy(app.authPromptReason, app.workspace?.user.displayName)
+    : null;
 
   return (
     <>
-      <Suspense fallback={null}>
-        {mountCapture && (
+      {mountCapture && (
+        <Suspense fallback={null}>
           <QuickCaptureSheet
             open={app.captureOpen}
             onClose={() => {
@@ -133,9 +184,11 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
             onCreateTask={app.handleCreateTask}
             onCreateEvent={app.handleCreateEvent}
           />
-        )}
+        </Suspense>
+      )}
 
-        {mountDetail && activeOrLastDetail.task && (
+      {mountDetail && activeOrLastDetail.task && (
+        <Suspense fallback={null}>
           <TaskDetailSheet
             open={detailOpen}
             onClose={() => app.setDetailTaskTarget(null)}
@@ -174,9 +227,11 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
               void app.handleDeleteTask(taskId);
             }}
           />
-        )}
+        </Suspense>
+      )}
 
-        {mountEventEdit && activeOrLastEvent && (
+      {mountEventEdit && activeOrLastEvent && (
+        <Suspense fallback={null}>
           <EventEditSheet
             open={eventEditOpen}
             onClose={() => app.setEditingEventId(null)}
@@ -190,9 +245,11 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
               void app.handleDeleteEvent(eventId);
             }}
           />
-        )}
+        </Suspense>
+      )}
 
-        {mountRecovery && (
+      {mountRecovery && (
+        <Suspense fallback={null}>
           <RecoverySheet
             open={app.recoveryOpen}
             onClose={() => app.setRecoveryOpen(false)}
@@ -201,9 +258,11 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
             applying={app.applyingRecovery}
             onApplyOption={app.handleApplyRecovery}
           />
-        )}
+        </Suspense>
+      )}
 
-        {mountPaywall && (
+      {mountPaywall && (
+        <Suspense fallback={null}>
           <PaywallSheet
             open={app.paywallOpen}
             onClose={() => {
@@ -221,9 +280,11 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
             onOpenPortal={app.handleOpenBillingPortal}
             onSignIn={app.handleGoogleSignIn}
           />
-        )}
+        </Suspense>
+      )}
 
-        {mountHabits && (
+      {mountHabits && (
+        <Suspense fallback={null}>
           <HabitsProSheet
             open={app.habitsSheetOpen}
             onClose={() => app.setHabitsSheetOpen(false)}
@@ -236,9 +297,11 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
             onToggleHabitToday={app.handleToggleHabitToday}
             onDeleteHabit={app.handleDeleteHabit}
           />
-        )}
+        </Suspense>
+      )}
 
-        {mountRoutines && (
+      {mountRoutines && (
+        <Suspense fallback={null}>
           <RoutineBuilderSheet
             open={app.routineBuilderOpen}
             onClose={() => app.setRoutineBuilderOpen(false)}
@@ -256,16 +319,18 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
             onDeleteRoutine={app.handleDeleteRoutine}
             onApplyPreset={app.handleApplyRoutinePreset}
           />
-        )}
+        </Suspense>
+      )}
 
-        {mountInsights && (
-          <BottomSheet
-            open={app.insightsSheetOpen}
-            onClose={() => app.setInsightsSheetOpen(false)}
-            title="30-Day Insights & Analytics"
-            subtitle="Consistency heatmap, 7-day focus history, and time calibration."
-            maxWidthClass="lg:max-w-[680px]"
-          >
+      {mountInsights && (
+        <BottomSheet
+          open={app.insightsSheetOpen}
+          onClose={() => app.setInsightsSheetOpen(false)}
+          title="Your 30-Day Progress"
+          subtitle="Your streak, last 7 days, and how long tasks really take."
+          maxWidthClass="lg:max-w-[680px]"
+        >
+          <Suspense fallback={null}>
             <AnalyticsView
               workspace={workspace}
               capacity={app.capacity}
@@ -283,71 +348,52 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
                 app.openCharlieHub('habits');
               }}
             />
-          </BottomSheet>
-        )}
+          </Suspense>
+        </BottomSheet>
+      )}
 
-        {app.pendingFeedbackTarget && (
+      {app.pendingFeedbackTarget && (
+        <Suspense fallback={null}>
           <TaskFeedbackSheet
             target={app.pendingFeedbackTarget}
             onClose={() => app.setPendingFeedbackTarget(null)}
             onSubmit={app.handleSaveTaskFeedback}
           />
-        )}
-      </Suspense>
+        </Suspense>
+      )}
 
-      <BottomSheet
-        open={app.shortcutsOpen}
-        onClose={() => app.setShortcutsOpen(false)}
-        title="Keyboard Shortcuts"
-        subtitle="Navigate Prioritize quickly from any desktop screen."
-        maxWidthClass="lg:max-w-[460px]"
-      >
-        <div className="divide-y divide-[#F0EFFA]">
-          {SHORTCUT_ITEMS.map((item) => (
-            <div
-              key={item.label}
-              className="py-2.5 flex items-center justify-between gap-3"
-            >
-              <span className="text-xs font-bold text-[#1A1B2E]">{item.label}</span>
-              <span className="inline-flex items-center gap-1 shrink-0">
-                {item.keys.map((k) => (
-                  <kbd
-                    key={k}
-                    className="min-w-[24px] px-1.5 py-0.5 rounded-md bg-[#F4F2FF] border border-[#DDD8FA] text-[11px] font-extrabold text-[#4332C8] text-center"
-                  >
-                    {k}
-                  </kbd>
-                ))}
-              </span>
-            </div>
-          ))}
-        </div>
-      </BottomSheet>
+      {mountLegal && (
+        <Suspense fallback={null}>
+          <LegalSheet
+            open={app.legalSheet.open}
+            initialTab={app.legalSheet.tab}
+            onClose={() => app.setLegalSheet((prev) => ({ ...prev, open: false }))}
+          />
+        </Suspense>
+      )}
 
-      <LegalSheet
-        open={app.legalSheet.open}
-        initialTab={app.legalSheet.tab}
-        onClose={() => app.setLegalSheet((prev) => ({ ...prev, open: false }))}
-      />
+      {mountFeedback && (
+        <Suspense fallback={null}>
+          <FeedbackSheet
+            open={app.feedbackOpen}
+            onClose={() => app.setFeedbackOpen(false)}
+            currentScreen={app.activeTab}
+            onSubmitFeedback={app.handleSubmitFeedback}
+          />
+        </Suspense>
+      )}
 
-      <FeedbackSheet
-        open={app.feedbackOpen}
-        onClose={() => app.setFeedbackOpen(false)}
-        currentScreen={app.activeTab}
-        onSubmitFeedback={app.handleSubmitFeedback}
-      />
+      {mountInstall && (
+        <Suspense fallback={null}>
+          <InstallPrioritizeModal
+            open={app.installModalOpen}
+            onClose={() => app.setInstallModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <InstallPrioritizeModal
-        open={app.installModalOpen}
-        onClose={() => app.setInstallModalOpen(false)}
-      />
-
-      {(() => {
-        const authCopy = getContextualAuthCopy(
-          app.authPromptReason,
-          app.workspace?.user.displayName
-        );
-        return (
+      {mountAuth && authCopy && (
+        <Suspense fallback={null}>
           <AuthAccountModal
             open={app.authModalOpen}
             onClose={() => app.setAuthModalOpen(false)}
@@ -371,8 +417,39 @@ export const AppSheetsLayer: React.FC<AppSheetsLayerProps> = ({ app }) => {
             }
             continueWithoutAccountLabel={authCopy.dismissLabel}
           />
-        );
-      })()}
+        </Suspense>
+      )}
+
+      {app.shortcutsOpen && (
+        <BottomSheet
+          open={app.shortcutsOpen}
+          onClose={() => app.setShortcutsOpen(false)}
+          title="Keyboard Shortcuts"
+          subtitle="Move around Prioritize quickly from your keyboard."
+          maxWidthClass="lg:max-w-[460px]"
+        >
+          <div className="divide-y divide-[#F0EFFA]">
+            {SHORTCUT_ITEMS.map((item) => (
+              <div
+                key={item.label}
+                className="py-2.5 flex items-center justify-between gap-3"
+              >
+                <span className="text-xs font-bold text-[#1A1B2E]">{item.label}</span>
+                <span className="inline-flex items-center gap-1 shrink-0">
+                  {item.keys.map((k) => (
+                    <kbd
+                      key={k}
+                      className="min-w-[24px] px-1.5 py-0.5 rounded-md bg-[#F4F2FF] border border-[#DDD8FA] text-[11px] font-extrabold text-[#4332C8] text-center"
+                    >
+                      {k}
+                    </kbd>
+                  ))}
+                </span>
+              </div>
+            ))}
+          </div>
+        </BottomSheet>
+      )}
     </>
   );
 };

@@ -171,7 +171,7 @@ export function buildDecisionExplanation(params: {
 
   let whatChanged: string;
   if (meaningful.length === 0) {
-    whatChanged = 'No blocks moved; existing schedule remains intact.';
+    whatChanged = 'Nothing moves; your plan stays just the way it is.';
   } else {
     whatChanged = meaningful
       .slice(0, 2)
@@ -191,18 +191,18 @@ export function buildDecisionExplanation(params: {
   }
 
   if (strategy === 'BOUNDARY_TRADEOFF' && extendedCutoffLabel) {
-    whatChanged = `Extend today's cutoff to ${extendedCutoffLabel} so all blocks stay today`;
+    whatChanged = `Finish later tonight (${extendedCutoffLabel}) so all tasks stay today`;
   }
 
   const whatWasProtected =
     protectedNames.length > 0
       ? protectedNames.slice(0, 3).join(', ')
-      : 'Working hours & existing completed blocks';
+      : 'Your daily hours & tasks already done';
 
   const whatCanIDo =
     strategy === 'BOUNDARY_TRADEOFF'
-      ? 'Apply with explicit cutoff override, choose another option, or keep original.'
-      : 'Apply this recovery plan (with 1-tap Undo) or keep your original schedule.';
+      ? 'Use extra time tonight, pick another plan, or keep your plan as is.'
+      : 'Use this plan (you can Undo in 1 tap) or keep your current plan.';
 
   return {
     whatChanged,
@@ -328,8 +328,8 @@ export function generateRecoveryOptions(input: GenerateRecoveryInput): RecoveryO
         options.push({
           id: 'opt-local-right-shift',
           strategy: 'LOCAL_RIGHT_SHIFT',
-          title: 'Shift affected blocks into later gaps today',
-          subtitle: `${vector.sameDayBlocksMoved} block${vector.sameDayBlocksMoved === 1 ? '' : 's'} adjusted · Zero deferral`,
+          title: 'Move tasks into open times later today',
+          subtitle: `${vector.sameDayBlocksMoved} ${vector.sameDayBlocksMoved === 1 ? 'task' : 'tasks'} moved · Everything stays today`,
           recommended: false,
           isAdvisoryOnly: false,
           hardValid: true,
@@ -382,8 +382,8 @@ export function generateRecoveryOptions(input: GenerateRecoveryInput): RecoveryO
         options.push({
           id: 'opt-split-pack',
           strategy: 'SPLIT_AND_PACK',
-          title: 'Split focus blocks around fixed commitments',
-          subtitle: 'Keeps work today using 30m+ focus chunks',
+          title: 'Split long tasks around your meetings',
+          subtitle: 'Keeps work today in shorter 30m+ parts',
           recommended: false,
           isAdvisoryOnly: false,
           hardValid: true,
@@ -498,8 +498,8 @@ export function generateRecoveryOptions(input: GenerateRecoveryInput): RecoveryO
           title: `Move ${firstDeferred.title} to Tomorrow ${tomStart}`,
           subtitle:
             vector.sameDayBlocksMoved === 0
-              ? 'Zero same-day churn · Protects fixed events'
-              : `Protects deadlines · Defers ${deferred.length} task${deferred.length > 1 ? 's' : ''}`,
+              ? 'Nothing else moves today · Meetings stay put'
+              : `Keeps key tasks safe · Moves ${deferred.length} ${deferred.length > 1 ? 'tasks' : 'task'} to tomorrow`,
           recommended: false,
           isAdvisoryOnly: false,
           hardValid: true,
@@ -571,8 +571,8 @@ export function generateRecoveryOptions(input: GenerateRecoveryInput): RecoveryO
       options.push({
         id: 'opt-boundary-tradeoff',
         strategy: 'BOUNDARY_TRADEOFF',
-        title: `Extend today cutoff to ${cutoffLabel}`,
-        subtitle: 'Advisory override · Keeps tasks today past normal hours',
+        title: `Finish later tonight (${cutoffLabel})`,
+        subtitle: 'Extra time · Keeps tasks today past your usual end time',
         recommended: false,
         isAdvisoryOnly: true,
         hardValid: false, // Requires explicit user boundary override

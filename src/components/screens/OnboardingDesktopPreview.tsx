@@ -86,9 +86,9 @@ export const OnboardingDesktopPreview: React.FC<OnboardingDesktopPreviewProps> =
         {/* Live Protected Anchors Preview */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between text-[11px] font-bold text-white/65">
-            <span>Protected daily rhythm</span>
+            <span>Protected meals &amp; breaks</span>
             <span className="tabular-nums text-[#FBC94A]">
-              {draft.anchors.filter((a) => a.enabled).length} active
+              {draft.anchors.filter((a) => a.enabled).length} saved
             </span>
           </div>
 
@@ -115,8 +115,8 @@ export const OnboardingDesktopPreview: React.FC<OnboardingDesktopPreviewProps> =
         {/* Live First Tasks Preview */}
         <div className="space-y-2 pt-1 border-t border-white/10">
           <div className="flex items-center justify-between text-[11px] font-bold text-white/65">
-            <span>Priority focus blocks</span>
-            <span className="tabular-nums text-white/80">{draft.tasks.length} queued</span>
+            <span>Today&apos;s top tasks</span>
+            <span className="tabular-nums text-white/80">{draft.tasks.length} added</span>
           </div>
 
           {previewTasks.length > 0 ? (

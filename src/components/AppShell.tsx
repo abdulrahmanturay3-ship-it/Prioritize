@@ -52,6 +52,8 @@ interface AppShellProps {
   onRedo?: () => void;
   resolvedTheme?: 'light' | 'dark';
   onToggleTheme?: () => void;
+  isGuest?: boolean;
+  onOpenAuth?: () => void;
   children: React.ReactNode;
 }
 
@@ -99,6 +101,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onRedo,
   resolvedTheme = 'light',
   onToggleTheme,
+  isGuest = false,
+  onOpenAuth,
   children,
 }) => {
   const mainRef = React.useRef<HTMLElement | null>(null);
@@ -381,8 +385,15 @@ export const AppShell: React.FC<AppShellProps> = ({
 
             <button
               type="button"
-              onClick={() => onSelectTab('dashboard')}
-              className="w-full flex items-center gap-2.5 p-2 rounded-2xl hover:bg-[#F7F6FF] transition text-left cursor-pointer"
+              data-testid={isGuest ? 'guest-profile-save-btn' : 'user-profile-chip'}
+              onClick={() => {
+                if (isGuest && onOpenAuth) {
+                  onOpenAuth();
+                  return;
+                }
+                onSelectTab('dashboard');
+              }}
+              className="w-full flex items-center gap-2.5 p-2 rounded-2xl hover:bg-[#F7F6FF] dark:hover:bg-[#1E223D] transition text-left cursor-pointer"
             >
               <span className="w-9 h-9 rounded-xl bg-[#ECE9FF] text-[#4332C8] font-extrabold text-xs flex items-center justify-center shrink-0 overflow-hidden">
                 {user.avatarUrl || avatarUrl ? (
@@ -396,11 +407,17 @@ export const AppShell: React.FC<AppShellProps> = ({
                 )}
               </span>
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-extrabold text-[#1A1B2E] truncate">
+                <div className="text-xs font-extrabold text-[#1A1B2E] dark:text-[#F4F5FF] truncate">
                   {user.displayName}
                 </div>
-                <div className="text-[11px] font-semibold text-[#767894] truncate">
-                  All tools free
+                <div
+                  className={`text-[11px] font-semibold truncate ${
+                    isGuest
+                      ? 'text-[#5B4BE7] dark:text-[#B5ACFF]'
+                      : 'text-[#767894] dark:text-[#9CA0C4]'
+                  }`}
+                >
+                  {isGuest ? 'Guest · Tap to save' : 'All tools free'}
                 </div>
               </div>
             </button>
@@ -463,14 +480,14 @@ export const AppShell: React.FC<AppShellProps> = ({
         {/* Compact Mobile Top Header (Hidden on Home curved hero & desktop sidebar view) */}
         {!hideTopHeader && (
           <header
-            className={`shrink-0 z-20 bg-[#F7F6FF]/95 backdrop-blur-md border-b border-[#EAE7F8] px-4 h-12 flex items-center justify-between ${
+            className={`shrink-0 z-20 bg-[#F7F6FF]/95 backdrop-blur-md border-b border-[#EAE7F8] px-3 h-14 flex items-center justify-between ${
               isDesktopShell ? 'lg:hidden' : ''
             }`}
           >
             <button
               type="button"
               onClick={() => onSelectTab('home')}
-              className="flex items-center gap-2 cursor-pointer"
+              className="min-h-[40px] px-1.5 -ml-1 flex items-center gap-2 rounded-xl cursor-pointer"
             >
               <BrandMark size={26} />
               <span className="text-sm font-extrabold tracking-tight text-[#1A1B2E]">
@@ -489,9 +506,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                     }}
                     aria-label={undoLabel ? `Undo ${undoLabel}` : 'Undo'}
                     title={undoLabel ? `Undo: ${undoLabel}` : 'Undo'}
-                    className="w-8 h-8 rounded-full bg-[#ECE9FF] hover:bg-[#DFDAFF] disabled:opacity-35 text-[#4332C8] flex items-center justify-center transition cursor-pointer"
+                    className="w-10 h-10 rounded-full bg-[#ECE9FF] hover:bg-[#DFDAFF] disabled:opacity-35 text-[#4332C8] flex items-center justify-center transition cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
@@ -502,9 +519,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                     }}
                     aria-label={redoLabel ? `Redo ${redoLabel}` : 'Redo'}
                     title={redoLabel ? `Redo: ${redoLabel}` : 'Redo'}
-                    className="w-8 h-8 rounded-full bg-[#ECE9FF] hover:bg-[#DFDAFF] disabled:opacity-35 text-[#4332C8] flex items-center justify-center transition cursor-pointer"
+                    className="w-10 h-10 rounded-full bg-[#ECE9FF] hover:bg-[#DFDAFF] disabled:opacity-35 text-[#4332C8] flex items-center justify-center transition cursor-pointer"
                   >
-                    <RotateCw className="w-3.5 h-3.5" />
+                    <RotateCw className="w-4 h-4" />
                   </button>
                 </div>
               )}
@@ -518,7 +535,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   }}
                   aria-label="Send Feedback"
                   data-testid="mobile-header-feedback-btn"
-                  className="min-h-[32px] px-2.5 rounded-full bg-[#ECE9FF] hover:bg-[#DFDAFF] text-[#4332C8] text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer"
+                  className="min-h-[38px] px-3 rounded-full bg-[#ECE9FF] hover:bg-[#DFDAFF] text-[#4332C8] text-[11px] font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer"
                 >
                   <MessageSquarePlus className="w-3.5 h-3.5" />
                   <span>Feedback</span>
@@ -528,8 +545,8 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectTab('dashboard')}
-                aria-label="Open dashboard"
-                className="w-8 h-8 rounded-full bg-[#ECE9FF] text-[#5B4BE7] font-extrabold text-[11px] flex items-center justify-center overflow-hidden cursor-pointer"
+                aria-label={`Open ${user.displayName}'s dashboard and profile`}
+                className="w-10 h-10 rounded-full bg-[#ECE9FF] text-[#5B4BE7] font-extrabold text-xs flex items-center justify-center overflow-hidden cursor-pointer shrink-0"
               >
                 {user.avatarUrl || avatarUrl ? (
                   <img

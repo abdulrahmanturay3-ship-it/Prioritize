@@ -50,7 +50,7 @@ const AnimatedTimelineLoaderGraphic: React.FC<{ reduced: boolean }> = ({ reduced
         <div className="flex items-center gap-2 min-w-0">
           <Clock className="w-3.5 h-3.5 text-[#5B4BE7] dark:text-[#B5ACFF] shrink-0" />
           <span className="text-[11px] font-bold text-[#1A1B2E] dark:text-white truncate">
-            Protected Recharge
+            Lunch Break
           </span>
         </div>
         <span className="text-[10px] font-bold text-[#646683] dark:text-[#A4A8C7] tabular-nums shrink-0">

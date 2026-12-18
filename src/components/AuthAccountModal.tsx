@@ -311,7 +311,7 @@ export const AuthAccountModal: React.FC<AuthAccountModalProps> = ({
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#7E809B] hover:text-[#1A1B2E] dark:hover:text-white cursor-pointer"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 rounded-lg flex items-center justify-center text-[#7E809B] hover:text-[#1A1B2E] dark:hover:text-white cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -322,7 +322,7 @@ export const AuthAccountModal: React.FC<AuthAccountModalProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleReset()}
-                    className="text-[11px] font-bold text-[#5B4BE7] dark:text-[#B5ACFF] hover:underline cursor-pointer"
+                    className="min-h-[36px] px-2 rounded-lg text-[11px] font-bold text-[#5B4BE7] dark:text-[#B5ACFF] hover:underline cursor-pointer inline-flex items-center"
                   >
                     Forgot password?
                   </button>

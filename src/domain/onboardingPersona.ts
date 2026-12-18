@@ -1,5 +1,5 @@
 import type { OnboardingDraft, UserPersona } from './types';
-import type { PsychologyStyleId } from './onboardingSteps';
+import { PSYCHOLOGY_STYLE_OPTIONS, type PsychologyStyleId } from './onboardingSteps';
 import type { TailoredStarterOption } from './onboardingPersonalization';
 
 export type LifeFieldId =
@@ -380,6 +380,33 @@ export interface CharliePsychologySynthesis {
   recommendedBufferMinutes: number;
 }
 
+function buildNaturalDayPaceQuestion(
+  firstName: string,
+  fieldId: LifeFieldId | null
+): string {
+  const opener = firstName ? `Got it, ${firstName}.` : 'Got it.';
+  switch (fieldId) {
+    case 'founder':
+      return `${opener} When you're building and juggling a lot, how do you like your day paced?`;
+    case 'student':
+      return `${opener} On a busy study day, how do you like your schedule to flow?`;
+    case 'corporate':
+      return `${opener} Between meetings and focused work, how do you like your day paced?`;
+    case 'creative':
+      return `${opener} When you want to protect creative flow, how do you like your day shaped?`;
+    case 'tech':
+      return `${opener} When you're building and solving hard problems, how do you like your day paced?`;
+    case 'care':
+      return `${opener} Around demanding shifts and real recovery, how do you like your day paced?`;
+    case 'family':
+      return `${opener} When you're balancing home, people, and your own goals, how do you like your day paced?`;
+    case 'freelance':
+      return `${opener} When you're juggling clients and your own calendar, how do you like your day paced?`;
+    default:
+      return `${opener} On a normal day, how do you like to pace things so your head stays clear?`;
+  }
+}
+
 export function buildCharliePsychologySynthesis(params: {
   firstName: string;
   fieldId: LifeFieldId | null;
@@ -398,9 +425,7 @@ export function buildCharliePsychologySynthesis(params: {
       : field?.label ?? 'your real rhythm';
   const namePrefix = params.firstName ? `${params.firstName}, ` : '';
 
-  const archetypeLabel = derailer
-    ? `${activePace.title}`
-    : `${activePace.title}`;
+  const archetypeLabel = activePace.title;
 
   const lowerAfterComma = (text: string): string => {
     if (/^I(?:\s|')/.test(text)) return text;
@@ -409,7 +434,7 @@ export function buildCharliePsychologySynthesis(params: {
 
   const reply = derailer
     ? `${namePrefix}${namePrefix ? lowerAfterComma(derailer.charlieEmpathy) : derailer.charlieEmpathy} For ${roleLabel}, ${lowerAfterComma(activePace.charliePrepNote)}`
-    : `${namePrefix}${namePrefix ? lowerAfterComma(activePace.charliePrepNote) : activePace.charliePrepNote}`;
+    : buildNaturalDayPaceQuestion(params.firstName, params.fieldId);
 
   const protectiveRule = params.customMindNote?.trim()
     ? params.customMindNote.trim()
@@ -417,11 +442,17 @@ export function buildCharliePsychologySynthesis(params: {
       ? derailer.protectiveRule
       : activePace.charliePrepNote;
 
+  const stylePreset =
+    PSYCHOLOGY_STYLE_OPTIONS.find((opt) => opt.id === params.psychologyStyle) ??
+    PSYCHOLOGY_STYLE_OPTIONS[1];
+
   return {
     archetypeLabel,
     reply,
     protectiveRule,
-    recommendedBufferMinutes: derailer ? derailer.recommendedBufferMinutes : 15,
+    recommendedBufferMinutes: derailer
+      ? derailer.recommendedBufferMinutes
+      : stylePreset.bufferMinutes,
   };
 }
 

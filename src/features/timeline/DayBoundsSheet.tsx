@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Moon, Sunrise } from 'lucide-react';
 import { BottomSheet } from '../../components/primitives/BottomSheet';
 import { SleepDayNightSlider } from '../../components/SleepDayNightSlider';
@@ -45,9 +45,12 @@ export const DayBoundsSheet: React.FC<DayBoundsSheetProps> = ({
   const [draftWake, setDraftWake] = useState(wakeMinutes);
   const [draftSleep, setDraftSleep] = useState(sleepMinutes);
   const [saving, setSaving] = useState(false);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (justOpened) {
       setDraftWake(wakeMinutes);
       setDraftSleep(sleepMinutes);
     }

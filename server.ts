@@ -27,6 +27,7 @@ import {
 import { createRateLimiter, sendSafeServerError } from './server/middleware/auth.ts';
 import { registerAuthAndAccountRoutes } from './server/routes/auth.ts';
 import { registerTaskAndWorkspaceRoutes } from './server/routes/tasks.ts';
+import { registerRoutineAndHabitRoutes } from './server/routes/routinesAndHabits.ts';
 import { attachLiveVoiceServer, registerAllAiRoutes } from './server/routes/ai.ts';
 import { createStripeWebhookHandler, registerBillingRoutes } from './server/routes/billing.ts';
 import { mountSpaServing } from './server/spaStatic.ts';
@@ -107,6 +108,7 @@ async function startServer() {
     webpush,
   });
   registerTaskAndWorkspaceRoutes(app, rateLimiter.limit);
+  registerRoutineAndHabitRoutes(app, rateLimiter.limit);
   registerAllAiRoutes(app, rateLimiter.limit);
   registerBillingRoutes(app, rateLimiter.limit);
   registerStoreLegalPages(app, { appUrl: runtimeConfig.appUrl });

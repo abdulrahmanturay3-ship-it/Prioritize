@@ -29,10 +29,10 @@ export const ONBOARDING_STEPS: readonly OnboardingStepId[] = [
 export const ONBOARDING_STEP_LABELS: readonly string[] = [
   'Welcome to Prioritize',
   'Your Name & Mind Style',
-  'What Feels Heaviest',
-  'Your Active Rhythm',
-  'Meals & Recharge',
-  "Today's Priority",
+  'Your Daily Pace',
+  'Your Daily Hours',
+  'Meals & Breaks',
+  "Today's Top Task",
   'Your Calm Day',
 ] as const;
 
@@ -70,11 +70,11 @@ export const PSYCHOLOGY_STYLE_OPTIONS: readonly PsychologyStyleOption[] = [
   },
   {
     id: 'rhythm_guard',
-    label: 'Clear rhythm & guardrails',
-    description: 'Keep meals, habits, and focus windows automatically balanced',
+    label: 'Steady daily routine',
+    description: 'Keep meals, habits, and work times neatly balanced',
     primaryGoal: 'BUILD_ROUTINE',
     bufferMinutes: 15,
-    motto: 'A calm daily rhythm makes consistency effortless.',
+    motto: 'A calm daily routine makes each day easier.',
   },
 ] as const;
 
@@ -88,6 +88,7 @@ export function applyPsychologyStyleToDraft(
   return {
     ...draft,
     primaryGoal: opt.primaryGoal,
+    bufferMinutes: opt.bufferMinutes,
     motto: opt.motto,
   };
 }

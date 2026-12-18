@@ -200,13 +200,13 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
 
   // Auto-populate prep-steps for high-difficulty routines unless the user explicitly edited them
   useEffect(() => {
-    if (!showAddForm || userEditedPrepSteps) return;
+    if (!showAddForm || editingRoutineId || userEditedPrepSteps) return;
     if (draftAnalysis.shouldAutoPopulate) {
       setPrepSteps(draftAnalysis.suggestedSteps.map((s) => s.title));
     } else {
       setPrepSteps([]);
     }
-  }, [showAddForm, userEditedPrepSteps, draftAnalysis]);
+  }, [showAddForm, editingRoutineId, userEditedPrepSteps, draftAnalysis]);
 
   // Pre-compute analysis for each saved routine in the list
   const routineAnalyses = useMemo(() => {
@@ -359,7 +359,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      setError('Give this routine slot a name first.');
+      setError('Give this daily item a name first.');
       return;
     }
     setSaving(true);
@@ -409,7 +409,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
       resetAddForm();
       setShowAddForm(false);
     } catch (err) {
-      setError((err as Error).message || 'Could not save routine slot.');
+      setError((err as Error).message || 'Could not save this daily item.');
     } finally {
       setSaving(false);
     }
@@ -447,7 +447,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
       className="w-full min-h-[44px] rounded-2xl bg-[#FBC94A] hover:bg-[#F5BE32] active:scale-[0.98] disabled:opacity-50 text-[#1A1B2E] text-sm font-extrabold border-b-[3px] border-[#D49D1F] inline-flex items-center justify-center gap-2 transition cursor-pointer"
     >
       <Plus className="w-4 h-4" strokeWidth={2.5} />
-      <span>Add Repeating Slot</span>
+      <span>Add Daily Item</span>
     </button>
   );
 
@@ -584,7 +584,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
             className="rounded-[22px] bg-[#FAF9FF] border-2 border-[#DCD6FF] p-4 space-y-3"
           >
             <div className="text-xs font-extrabold text-[#4332C8]">
-              {editingRoutineId ? 'Edit Timetable Slot' : 'New Daily Timetable Slot'}
+              {editingRoutineId ? 'Edit Daily Item' : 'New Daily Item'}
             </div>
 
             {error && (
@@ -662,7 +662,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                   htmlFor="routine-duration"
                   className="block text-[11px] font-bold text-[#52546E] mb-1"
                 >
-                  Duration
+                  How long?
                 </label>
                 <select
                   id="routine-duration"
@@ -816,17 +816,17 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#1A1B2E]">
                     <ListChecks className="w-3.5 h-3.5 text-[#5B4BE7] shrink-0" />
-                    <span>Prep-Steps &amp; Subtasks</span>
+                    <span>Small Steps</span>
                   </div>
                   <div className="text-[11px] font-semibold mt-0.5 text-[#52546E]">
                     {draftAnalysis.difficultyLevel === 'HIGH' ? (
                       <span className="text-[#B86E14] font-bold">
-                        Suggested prep steps (editable)
+                        Helpful starter steps (you can change them)
                       </span>
                     ) : draftAnalysis.difficultyLevel === 'MODERATE' ? (
-                      <span>Tap any suggested step below to include it</span>
+                      <span>Tap any step below to add it</span>
                     ) : (
-                      <span>Optional prep checklist for Focus mode</span>
+                      <span>Optional small steps to help you start</span>
                     )}
                   </div>
                 </div>
@@ -926,8 +926,8 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                       handleAddDraftPrepStep();
                     }
                   }}
-                  placeholder="Add a custom prep-step..."
-                  aria-label="Custom prep-step"
+                  placeholder="Add a small step..."
+                  aria-label="Small step"
                   className="flex-1 min-w-0 rounded-lg bg-[#FAF9FF] border border-[#DED9FA] focus:border-[#5B4BE7] px-2.5 py-1.5 text-xs font-semibold text-[#1A1B2E] outline-none"
                 />
                 <button
@@ -944,7 +944,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
             <div className="flex items-center justify-between rounded-xl bg-white border border-[#E4DFF8] px-3 py-2">
               <span className="text-xs font-bold text-[#1A1B2E] inline-flex items-center gap-1.5">
                 <Bell className="w-3.5 h-3.5 text-[#5B4BE7]" />
-                <span>Ping alarm when this starts</span>
+                <span>Play reminder when this starts</span>
               </span>
               <button
                 type="button"
@@ -964,9 +964,9 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
         {/* Current Repeating Slots List */}
         {sortedRoutines.length === 0 ? (
           <div className="rounded-2xl bg-[#F7F6FF] border border-dashed border-[#D3CCF8] p-5 text-center space-y-1.5">
-            <div className="text-sm font-extrabold text-[#1A1B2E]">No repeating timetable yet</div>
+            <div className="text-sm font-extrabold text-[#1A1B2E]">No daily items yet</div>
             <p className="text-xs text-[#52546E]">
-              Tap a quick template above or add your own morning-to-night slots.
+              Tap a quick template above or add your own morning-to-night items.
             </p>
           </div>
         ) : (
@@ -1017,11 +1017,11 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                           {existingSteps.length > 0 && (
                             <span className="text-[#4332C8] font-bold">
                               · {existingSteps.length}{' '}
-                              {existingSteps.length === 1 ? 'prep-step' : 'prep-steps'}
+                              {existingSteps.length === 1 ? 'step' : 'steps'}
                             </span>
                           )}
                           {analysis?.difficultyLevel === 'HIGH' && (
-                            <span className="text-[#B86E14] font-bold">· High difficulty</span>
+                            <span className="text-[#B86E14] font-bold">· Tricky task</span>
                           )}
                         </div>
                         {slot.dayOverrides && Object.keys(slot.dayOverrides).length > 0 && (
@@ -1130,7 +1130,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                   {needsAutoPrep && !isExpanded && analysis && (
                     <div className="flex items-center justify-between gap-2 rounded-xl bg-[#FAF9FF] border border-[#E6E2F8] px-2.5 py-2">
                       <span className="text-[11px] font-semibold text-[#52546E] truncate">
-                        {analysis.reasons[0] ?? 'High-difficulty block detected from your history'}
+                        {analysis.reasons[0] ?? 'This task was tricky before — small steps help'}
                       </span>
                       <button
                         type="button"
@@ -1142,7 +1142,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                         }
                         className="text-[11px] font-extrabold text-[#4332C8] hover:text-[#2D219E] whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        + Auto-add {analysis.suggestedSteps.length} prep-steps
+                        + Add {analysis.suggestedSteps.length} easy steps
                       </button>
                     </div>
                   )}
@@ -1152,7 +1152,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                     <div className="pt-2 border-t border-[#F0EFFA] space-y-2">
                       {analysis.reasons.length > 0 && (
                         <p className="text-[11px] text-[#52546E] leading-relaxed">
-                          Insight: {analysis.reasons.join(' · ')}
+                          Tip: {analysis.reasons.join(' · ')}
                         </p>
                       )}
 
@@ -1181,8 +1181,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                         </ul>
                       ) : (
                         <div className="text-[11px] text-[#767894]">
-                          No prep-steps attached yet. Add suggested steps below so they auto-load
-                          when this routine starts.
+                          No steps yet. Tap any idea below so it is ready when you start.
                         </div>
                       )}
 
@@ -1190,7 +1189,7 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                         <div className="space-y-1">
                           <div className="flex items-center justify-between">
                             <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#767894]">
-                              Suggested prep-steps
+                              Helpful starter steps
                             </span>
                             <button
                               type="button"
@@ -1239,8 +1238,8 @@ export const RoutineBuilderContent: React.FC<RoutineBuilderContentProps> = ({
                               void handleAddInlinePrepStep(slot, inlinePrepDrafts[slot.id] ?? '');
                             }
                           }}
-                          placeholder="Add prep-step for this routine..."
-                          aria-label={`Add prep-step for ${slot.title}`}
+                          placeholder="Add a small step..."
+                          aria-label={`Add a small step for ${slot.title}`}
                           className="flex-1 min-w-0 rounded-lg bg-[#FAF9FF] border border-[#DED9FA] focus:border-[#5B4BE7] px-2.5 py-1.5 text-xs font-semibold text-[#1A1B2E] outline-none"
                         />
                         <button

@@ -21,6 +21,7 @@ export async function apiRequest<T>(
     body?: unknown;
     idempotencyKey?: string;
     timeoutMs?: number;
+    signal?: AbortSignal;
   }
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
@@ -43,9 +44,21 @@ export async function apiRequest<T>(
   let timedOut = false;
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (options.signal?.aborted) {
+      throw new ApiError('Request aborted', 0, 'ABORTED');
+    }
+
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let didTimeout = false;
+    const onExternalAbort = () => {
+      controller?.abort();
+    };
+    if (options.signal && controller) {
+      options.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     const timerId = controller
       ? setTimeout(() => {
+          didTimeout = true;
           controller.abort();
         }, timeoutMs)
       : null;
@@ -54,6 +67,7 @@ export async function apiRequest<T>(
       res = await fetch(path, {
         method,
         headers,
+        cache: 'no-store',
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
         signal: controller?.signal,
       });
@@ -61,13 +75,19 @@ export async function apiRequest<T>(
       timedOut = false;
       break;
     } catch (err) {
+      if (options.signal?.aborted) {
+        throw new ApiError('Request aborted', 0, 'ABORTED');
+      }
       lastNetworkErr = err;
-      timedOut = err instanceof Error && err.name === 'AbortError';
+      timedOut = didTimeout || (err instanceof Error && err.name === 'AbortError');
       if (attempt < maxAttempts - 1) {
         await new Promise((resolve) => setTimeout(resolve, 350));
       }
     } finally {
       if (timerId !== null) clearTimeout(timerId);
+      if (options.signal) {
+        options.signal.removeEventListener('abort', onExternalAbort);
+      }
     }
   }
 
@@ -93,8 +113,15 @@ export async function apiRequest<T>(
   return data as T;
 }
 
-export function fetchWorkspace(token: string, tz: string): Promise<WorkspaceState> {
-  return apiRequest<WorkspaceState>(`/api/workspace?tz=${encodeURIComponent(tz)}`, { token });
+export function fetchWorkspace(
+  token: string,
+  tz: string,
+  signal?: AbortSignal
+): Promise<WorkspaceState> {
+  return apiRequest<WorkspaceState>(`/api/workspace?tz=${encodeURIComponent(tz)}`, {
+    token,
+    signal,
+  });
 }
 
 export function urlBase64ToUint8Array(base64String: string): Uint8Array {

@@ -253,7 +253,7 @@ export function validateRuntimeEnvironment(
           hostType: 'tcp',
           tlsEnabled: false,
           poolMax: 5,
-          idleTimeoutMillis: 30_000,
+          idleTimeoutMillis: 15_000,
           connectionTimeoutMillis: 10_000,
         },
     integrations: {

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useMotionValue, useTransform, type PanInfo } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
+import { SwipeableTimelineSlot } from '../../features/timeline/SwipeableTimelineSlot';
 import {
   AlertTriangle,
   Bell,
@@ -8,7 +9,6 @@ import {
   ChevronRight,
   Clock,
   Flame,
-  Inbox,
   Mic,
   Moon,
   Pause,
@@ -28,11 +28,13 @@ import type {
   Habit,
   HabitLog,
   Project,
+  RecoveryOption,
   RoutineCategory,
   RoutineSlot,
   ScheduleBlock,
   Task,
   TimelineItemType,
+  TriggerType,
   UserSettings,
 } from '../../domain/types';
 import {
@@ -56,6 +58,10 @@ import {
   computeTaskVerticalProgress,
   deduplicateTimelineEntries,
 } from '../../domain/timelineHelpers';
+import {
+  getDismissedRescueKey,
+  setDismissedRescueKey,
+} from '../../domain/executionSessionCache';
 import {
   buildDayBoundaryAnchors,
   classifyTimelineItemType,
@@ -96,6 +102,9 @@ import {
   type AdaptiveRhythmProposal,
 } from '../../domain/rhythmCheckIn';
 import { CharlieBlue } from '../CharlieBlue';
+import { evaluateQuietRescue } from '../../domain/scheduleRescue';
+import { CharlieQuietRescueCard } from '../../features/timeline/CharlieQuietRescueCard';
+import { TodayDesktopSideRail } from '../../features/timeline/TodayDesktopSideRail';
 import { TopographicContourOverlay } from '../artwork/TopographicHeroCanvas';
 import { TodayEmptyTimelineIllustration } from '../artwork/BrandIllustrations';
 import {
@@ -188,6 +197,9 @@ interface ScheduleViewProps {
   redoLabel?: string | null;
   onUndo?: () => void;
   onRedo?: () => void;
+  applyingRecovery?: boolean;
+  onApplyQuietRescue?: (option: RecoveryOption, triggerType: TriggerType) => Promise<void> | void;
+  onOpenRecoveryWithOptions?: (options: RecoveryOption[], triggerType: TriggerType) => void;
 }
 
 interface TimelineEntry {
@@ -251,107 +263,6 @@ const CompletionSparkBurst: React.FC = () => (
   </span>
 );
 
-interface SwipeableTimelineSlotProps {
-  disabled?: boolean;
-  canComplete: boolean;
-  canFocus: boolean;
-  roundedClass?: string;
-  onSwipeComplete: () => void;
-  onSwipeFocus: () => void;
-  children: (wasDragging: () => boolean) => React.ReactNode;
-}
-
-const SwipeableTimelineSlot: React.FC<SwipeableTimelineSlotProps> = ({
-  disabled = false,
-  canComplete,
-  canFocus,
-  roundedClass = 'rounded-2xl',
-  onSwipeComplete,
-  onSwipeFocus,
-  children,
-}) => {
-  const x = useMotionValue<number>(0);
-  const rightBgOpacity = useTransform(x, (raw: number | string) => {
-    const v = typeof raw === 'number' ? raw : Number.parseFloat(String(raw));
-    if (!Number.isFinite(v) || v <= 12) return 0;
-    return Math.min(1, (v - 12) / 56);
-  });
-  const leftBgOpacity = useTransform(x, (raw: number | string) => {
-    const v = typeof raw === 'number' ? raw : Number.parseFloat(String(raw));
-    if (!Number.isFinite(v) || v >= -12) return 0;
-    return Math.min(1, (-12 - v) / 56);
-  });
-  const draggedUntilRef = useRef(0);
-
-  if (disabled) {
-    return <div className="flex-1 min-w-0">{children(() => false)}</div>;
-  }
-
-  const handleDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    if (Math.abs(info.offset.x) > 10) {
-      draggedUntilRef.current = Date.now() + 260;
-    }
-    const intent = evaluateSwipeIntent(info.offset.x, info.velocity.x, {
-      canComplete,
-      canFocus,
-    });
-    if (intent === 'COMPLETE') {
-      triggerHaptic('success');
-      playSfx('swipe');
-      onSwipeComplete();
-    } else if (intent === 'FOCUS') {
-      triggerHaptic('swipe');
-      playSfx('swipe');
-      onSwipeFocus();
-    }
-  };
-
-  return (
-    <div className={`relative flex-1 min-w-0 overflow-hidden ${roundedClass}`}>
-      {/* Right-swipe emerald Done reveal */}
-      {canComplete && (
-        <motion.div
-          aria-hidden="true"
-          style={{ opacity: rightBgOpacity }}
-          className={`pointer-events-none absolute inset-0 ${roundedClass} bg-[#E6F6EE] border border-[#BFE6D2] px-4 flex items-center justify-start gap-1.5 text-[#1E7A4F]`}
-        >
-          <span className="w-6 h-6 rounded-full bg-[#1E7A4F] text-white flex items-center justify-center">
-            <Check className="w-3.5 h-3.5" strokeWidth={3} />
-          </span>
-          <span className="text-xs font-extrabold">Done</span>
-        </motion.div>
-      )}
-
-      {/* Left-swipe golden Focus reveal */}
-      {canFocus && (
-        <motion.div
-          aria-hidden="true"
-          style={{ opacity: leftBgOpacity }}
-          className={`pointer-events-none absolute inset-0 ${roundedClass} bg-[#FFF5D9] border border-[#F3D88B] px-4 flex items-center justify-end gap-1.5 text-[#9E5B08]`}
-        >
-          <span className="text-xs font-extrabold">Focus</span>
-          <span className="w-6 h-6 rounded-full bg-[#FBC94A] text-[#1A1B2E] flex items-center justify-center">
-            <Play className="w-3 h-3 fill-current ml-0.5" />
-          </span>
-        </motion.div>
-      )}
-
-      <motion.div
-        drag="x"
-        dragDirectionLock
-        dragConstraints={{ left: canFocus ? -102 : 0, right: canComplete ? 102 : 0 }}
-        dragElastic={0.16}
-        dragSnapToOrigin
-        style={{ x, touchAction: 'pan-y' }}
-        onDragEnd={handleDragEnd}
-        className="relative z-10 min-w-0"
-      >
-        {children(() => Date.now() < draggedUntilRef.current)}
-      </motion.div>
-    </div>
-  );
-};
-
 export const ScheduleView: React.FC<ScheduleViewProps> = ({
   nowMs,
   todayKey,
@@ -413,11 +324,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   redoLabel,
   onUndo,
   onRedo,
+  applyingRecovery = false,
+  onApplyQuietRescue,
+  onOpenRecoveryWithOptions,
 }) => {
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
   const [inspectedEntry, setInspectedEntry] = useState<TimelineEntry | null>(null);
   const [celebratedEntryId, setCelebratedEntryId] = useState<string | null>(null);
   const [untimedHabitsExpanded, setUntimedHabitsExpanded] = useState(true);
+  const [manualRescueOpen, setManualRescueOpen] = useState(false);
+  const [dismissedRescueSig, setDismissedRescueSigState] = useState<string | null>(() =>
+    getDismissedRescueKey(todayKey)
+  );
+  const setDismissedRescueSig = (sig: string | null) => {
+    setDismissedRescueSigState(sig);
+    setDismissedRescueKey(todayKey, sig);
+  };
   const [rhythmShiftProposal, setRhythmShiftProposal] = useState<AdaptiveRhythmProposal | null>(
     null
   );
@@ -433,6 +355,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   }, [celebratedEntryId]);
 
   useEffect(() => {
+    setDismissedRescueSigState(getDismissedRescueKey(todayKey));
     setSelectedDateKey((prev) => {
       const validKeys = new Set(
         [-1, 0, 1, 2, 3, 4, 5].map((offset) => addDaysToDateKey(todayKey, offset))
@@ -497,6 +420,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     [habits, habitLogs, selectedDateKey]
   );
 
+  const nowMinuteMs = Math.floor(nowMs / 60_000) * 60_000;
+
   const entries = useMemo(() => {
     const list: TimelineEntry[] = [];
 
@@ -532,8 +457,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         isActive:
           inferredType === 'task' &&
           selectedDateKey === todayKey &&
-          nowMs >= startMs &&
-          nowMs < endMs &&
+          nowMinuteMs >= startMs &&
+          nowMinuteMs < endMs &&
           !isCompleted &&
           !isMissed,
         isCompleted,
@@ -580,8 +505,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         isActive:
           itemType === 'task' &&
           selectedDateKey === todayKey &&
-          nowMs >= startMs &&
-          nowMs < endMs &&
+          nowMinuteMs >= startMs &&
+          nowMinuteMs < endMs &&
           !manuallyDone &&
           !isMissed,
         isCompleted: manuallyDone,
@@ -621,8 +546,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         isActive:
           itemType === 'task' &&
           selectedDateKey === todayKey &&
-          nowMs >= startMs &&
-          nowMs < endMs &&
+          nowMinuteMs >= startMs &&
+          nowMinuteMs < endMs &&
           !isCompleted &&
           !isMissed,
         isCompleted,
@@ -693,7 +618,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     user,
     selectedDateKey,
     todayKey,
-    nowMs,
+    nowMinuteMs,
     taskMap,
     projectMap,
     taskMetaMap,
@@ -719,6 +644,39 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const totalCount = taskEntries.length;
   const doneCount = taskEntries.filter((e) => e.isCompleted).length;
   const progressPct = totalCount === 0 ? 0 : Math.round((doneCount / totalCount) * 100);
+  const hasRescuableBlocksToday = useMemo(
+    () =>
+      blocks.some((b) => {
+        if (b.status === 'COMPLETED' || b.status === 'CANCELLED') return false;
+        if (formatLocalDateKey(new Date(b.startAt).getTime()) !== todayKey) return false;
+        const task = taskMap.get(b.taskId);
+        return Boolean(task && task.status !== 'COMPLETED' && task.status !== 'ARCHIVED');
+      }),
+    [blocks, todayKey, taskMap]
+  );
+
+  const quietRescue = useMemo(
+    () =>
+      evaluateQuietRescue({
+        dateKey: todayKey,
+        nowMs: nowMinuteMs,
+        settings: user,
+        events,
+        tasks,
+        blocks,
+        capacity,
+        elapsedUnconfirmed,
+        forceManual: manualRescueOpen,
+      }),
+    [todayKey, nowMinuteMs, user, events, tasks, blocks, capacity, elapsedUnconfirmed, manualRescueOpen]
+  );
+
+  const showQuietRescueCard =
+    selectedDateKey === todayKey &&
+    quietRescue.shouldSurface &&
+    Boolean(quietRescue.primaryPlan) &&
+    Boolean(onApplyQuietRescue) &&
+    (manualRescueOpen || dismissedRescueSig !== quietRescue.signature);
 
   const currentEntry = useMemo(
     () => taskEntries.find((e) => !e.isCompleted && !e.isMissed && e.isActive) ?? null,
@@ -727,12 +685,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const nextEntry = useMemo(
     () =>
       taskEntries.find(
-        (e) => !e.isCompleted && !e.isMissed && e.startMs > nowMs && e.id !== currentEntry?.id
+        (e) => !e.isCompleted && !e.isMissed && e.startMs > nowMinuteMs && e.id !== currentEntry?.id
       ) ?? null,
-    [taskEntries, nowMs, currentEntry?.id]
+    [taskEntries, nowMinuteMs, currentEntry?.id]
   );
   const minutesUntilNext = nextEntry
-    ? Math.max(1, Math.ceil((nextEntry.startMs - nowMs) / 60_000))
+    ? Math.max(1, Math.ceil((nextEntry.startMs - nowMinuteMs) / 60_000))
     : null;
   const currentEntryLiveSecondsLeft = currentEntry
     ? Math.max(0, Math.floor((currentEntry.endMs - nowMs) / 1000))
@@ -749,7 +707,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const pendingCheckInQueue = useMemo<CheckInQueueItem[]>(() => {
     if (selectedDateKey !== todayKey) return [];
     const checkInEligible = entries.filter((e) => shouldTrackMissedOrCheckIn(e.itemType));
-    const fromEntries = buildPendingCheckInQueue(checkInEligible, nowMs, {
+    const fromEntries = buildPendingCheckInQueue(checkInEligible, nowMinuteMs, {
       activeSinceMs,
     }).map<CheckInQueueItem>((e) => ({
       id: e.id,
@@ -772,7 +730,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       if (!task) continue;
       const startMs = new Date(blk.startAt).getTime();
       const endMs = new Date(blk.endAt).getTime();
-      if (!(endMs > startMs) || nowMs < endMs) continue;
+      if (!(endMs > startMs) || nowMinuteMs < endMs) continue;
       if (activeSinceMs !== null && endMs <= activeSinceMs) continue;
       const createdAtIso = blk.createdAt ?? task.createdAt;
       if (createdAtIso) {
@@ -791,7 +749,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       });
     }
     return fromEntries.sort((a, b) => a.startMs - b.startMs);
-  }, [entries, elapsedUnconfirmed, taskMap, selectedDateKey, todayKey, nowMs, activeSinceMs]);
+  }, [entries, elapsedUnconfirmed, taskMap, selectedDateKey, todayKey, nowMinuteMs, activeSinceMs]);
 
   const upcomingAlarmMeta = useMemo(
     () =>
@@ -804,10 +762,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               alarmEnabled: nextEntry.alarmEnabled,
             }
           : null,
-        nowMs,
+        nowMinuteMs,
         autopilotEnabled
       ),
-    [nextEntry, nowMs, autopilotEnabled]
+    [nextEntry, nowMinuteMs, autopilotEnabled]
   );
 
   // Live downward-moving timeline progress % from the user's real Wake Up start down to Wind Down & Sleep end
@@ -826,29 +784,37 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     const span = Math.max(60 * 60_000, lastEndMs - firstStartMs);
     const progressRatio =
       selectedDateKey === todayKey
-        ? Math.max(0.03, Math.min(1, (nowMs - firstStartMs) / span))
+        ? Math.max(0.03, Math.min(1, (nowMinuteMs - firstStartMs) / span))
         : selectedDateKey < todayKey
           ? 1
           : 0;
     const nowInsertIndex = computeNowBeamInsertIndex(
       entries,
-      nowMs,
+      nowMinuteMs,
       selectedDateKey === todayKey
     );
     return {
       progressPct: Math.round(progressRatio * 100),
       nowInsertIndex,
     };
-  }, [entries, selectedDateKey, todayKey, nowMs, user.wakeMinutes, user.sleepMinutes]);
+  }, [entries, selectedDateKey, todayKey, nowMinuteMs, user.wakeMinutes, user.sleepMinutes]);
 
   const nextRoutineEntry = useMemo(
     () =>
       !currentEntry && !nextEntry && selectedDateKey === todayKey
         ? entries.find(
-            (e) => e.itemType === 'routine' && !e.isCompleted && e.startMs > nowMs
+            (e) => e.itemType === 'routine' && !e.isCompleted && e.startMs > nowMinuteMs
           ) ?? null
         : null,
-    [entries, currentEntry, nextEntry, selectedDateKey, todayKey, nowMs]
+    [entries, currentEntry, nextEntry, selectedDateKey, todayKey, nowMinuteMs]
+  );
+
+  const liveInspectedEntry = useMemo(
+    () =>
+      inspectedEntry
+        ? entries.find((e) => e.id === inspectedEntry.id) ?? inspectedEntry
+        : null,
+    [entries, inspectedEntry]
   );
 
   // Pixel-accurate purple rail fill anchored to the live Now dot (or active slider)
@@ -1049,9 +1015,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   onClick={onOpenLiveVoice}
                   aria-label="Start Live Voice conversation"
                   title="Live Voice Planner"
-                  className="relative w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white flex items-center justify-center transition cursor-pointer"
+                  className="relative w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white flex items-center justify-center transition cursor-pointer"
                 >
-                  <Mic className="w-3.5 h-3.5" />
+                  <Mic className="w-4 h-4" />
                 </button>
               )}
 
@@ -1059,21 +1025,21 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 type="button"
                 onClick={onToggleAutopilot}
                 aria-label={autopilotEnabled ? 'Mute task alarms' : 'Turn on task alarms'}
-                className={`min-h-[34px] px-2.5 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 border transition cursor-pointer whitespace-nowrap ${
+                className={`min-h-[40px] min-w-[40px] px-3 py-1.5 rounded-full text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 border transition cursor-pointer whitespace-nowrap ${
                   autopilotEnabled
                     ? 'bg-white/22 border-white/40 text-white'
                     : 'bg-white/10 border-white/20 text-white/75'
                 }`}
               >
-                {autopilotEnabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+                {autopilotEnabled ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
                 <span className="hidden sm:inline">{autopilotEnabled ? 'Reminders' : 'Muted'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenSettings}
-                aria-label="Open settings"
-                className="w-8 h-8 rounded-full bg-white/18 hover:bg-white/28 border border-white/30 text-white font-extrabold text-[11px] flex items-center justify-center transition cursor-pointer lg:hidden overflow-hidden"
+                aria-label={`Open ${user.displayName}'s profile and settings`}
+                className="w-10 h-10 rounded-full bg-white/18 hover:bg-white/28 border border-white/30 text-white font-extrabold text-xs flex items-center justify-center transition cursor-pointer lg:hidden overflow-hidden shrink-0"
               >
                 {avatarUrl || user.avatarUrl ? (
                   <img
@@ -1156,8 +1122,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       <span className="w-1.5 h-1.5 rounded-full bg-[#FBC94A] animate-pulse shrink-0" />
                       <span className="truncate">
                         {focusSession && currentEntry.blockId === focusSession.blockId
-                          ? `Focus view · ${formatCountdownClock(focusSecondsLeft)} left`
-                          : `Running now · ${formatCountdownClock(currentEntryLiveSecondsLeft)} left`}
+                          ? `Focus timer · ${formatCountdownClock(focusSecondsLeft)} left`
+                          : `Happening now · ${formatCountdownClock(currentEntryLiveSecondsLeft)} left`}
                       </span>
                     </>
                   ) : (
@@ -1232,7 +1198,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         );
                       }
                     }}
-                    className="w-8 h-8 rounded-xl bg-[#FBC94A] hover:bg-[#F5BE32] text-[#1A1B2E] flex items-center justify-center transition cursor-pointer shrink-0"
+                    className="w-10 h-10 rounded-xl bg-[#FBC94A] hover:bg-[#F5BE32] text-[#1A1B2E] flex items-center justify-center transition cursor-pointer shrink-0"
                   >
                     <Check className="w-4 h-4" strokeWidth={3} />
                   </button>
@@ -1243,7 +1209,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   className="px-2.5 py-1.5 rounded-xl bg-white/12 border border-white/20 text-right shrink-0"
                 >
                   <div className="text-[10px] font-bold text-white/75 leading-none">
-                    {upcomingAlarmMeta.alarmArmed ? 'Focus ping' : 'Due'}
+                    {upcomingAlarmMeta.alarmArmed ? 'Next reminder' : 'Starts'}
                   </div>
                   <div className="text-xs font-extrabold text-[#FFE49B] tabular-nums mt-0.5 leading-none">
                     {formatTimeShort(nextEntry.startMs)}
@@ -1305,27 +1271,57 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         })}
       </div>
 
-      {/* 3. Overload Warning Banner (Warm Golden Accent Surface) */}
-      {selectedDateKey === todayKey && capacity.isOverloaded && (
+      {/* 3. Charlie Blue Quiet One-Tap Schedule Rescue (or fallback overload banner) */}
+      <AnimatePresence initial={false}>
+        {showQuietRescueCard && onApplyQuietRescue && (
+          <CharlieQuietRescueCard
+            key={`quiet-rescue-${quietRescue.signature}`}
+            assessment={quietRescue}
+            applying={applyingRecovery}
+            isOnline={isOnline}
+            onApplyPlan={async (opt, triggerType) => {
+              await onApplyQuietRescue(opt, triggerType);
+              setManualRescueOpen(false);
+              setDismissedRescueSig(null);
+            }}
+            onOpenFullBreakdown={(opts, triggerType) => {
+              if (onOpenRecoveryWithOptions) {
+                onOpenRecoveryWithOptions(opts, triggerType);
+              } else {
+                onOpenResolveOverload();
+              }
+            }}
+            onDismiss={() => {
+              setManualRescueOpen(false);
+              setDismissedRescueSig(quietRescue.signature);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {selectedDateKey === todayKey && capacity.isOverloaded && !showQuietRescueCard && (
         <div className="rounded-2xl bg-[#FFF8E4] dark:bg-[#2A2315] border border-[#F3D88B] dark:border-[#5C481E] p-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <AlertTriangle className="w-4 h-4 text-[#B86E14] dark:text-[#FBC94A] shrink-0 mt-0.5" />
             <div className="min-w-0">
               <div className="text-xs font-extrabold text-[#1A1B2E] dark:text-white">
-                Today is overbooked by {formatDurationHuman(capacity.overflowMinutes)}
+                Today is too full by {formatDurationHuman(capacity.overflowMinutes)}
               </div>
               <p className="text-[11px] text-[#52546E] dark:text-[#C5CBE3] mt-0.5">
-                Tap Rebalance to move overflow tasks calmly.
+                Tap Fix My Day to keep your top task safe and move extra tasks.
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={onOpenResolveOverload}
+            onClick={() => {
+              setDismissedRescueSig(null);
+              setManualRescueOpen(true);
+            }}
             data-testid="schedule-rebalance-day-btn"
-            className="min-h-[34px] px-3 rounded-xl bg-[#FBC94A] hover:bg-[#F5BE32] text-[#1A1B2E] border-b-2 border-[#D49D1F] text-xs font-extrabold shrink-0 whitespace-nowrap cursor-pointer transition"
+            className="min-h-[38px] px-3.5 rounded-xl bg-[#FBC94A] hover:bg-[#F5BE32] text-[#1A1B2E] border-b-2 border-[#D49D1F] text-xs font-extrabold shrink-0 whitespace-nowrap cursor-pointer transition"
           >
-            Rebalance Day
+            Fix My Day
           </button>
         </div>
       )}
@@ -1334,6 +1330,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       {selectedDateKey === todayKey && pendingCheckInQueue.length > 0 && (
         <ConversationalCheckInCard
           queue={pendingCheckInQueue}
+          dayKey={todayKey}
           onConfirmDone={(item) => {
             if (item.blockId && item.taskId) {
               onCompleteBlock(item.blockId, item.taskId);
@@ -1471,7 +1468,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </div>
           <div className="min-w-0 flex-1 space-y-2">
             <div className="text-[11px] font-extrabold text-[#5B4BE7] dark:text-[#A9A2FF]">
-              Daily rhythm update
+              Time change tip
             </div>
             <h3 className="text-xs sm:text-sm font-extrabold text-[#1A1B2E] dark:text-white leading-snug">
               {rhythmShiftProposal.headline}
@@ -1493,7 +1490,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 }}
                 className="min-h-[34px] px-3.5 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-xs font-extrabold cursor-pointer transition whitespace-nowrap"
               >
-                Update daily rhythm
+                Update daily time
               </button>
               <button
                 type="button"
@@ -1508,7 +1505,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       )}
 
       {/* Adaptive Daily Routine Card — never stacks on top of Check-In so Today's timeline stays above the fold */}
-      {adaptiveRoutineSuggestion && !(selectedDateKey === todayKey && pendingCheckInQueue.length > 0) && (
+      {adaptiveRoutineSuggestion &&
+        !showQuietRescueCard &&
+        !(selectedDateKey === todayKey && pendingCheckInQueue.length > 0) && (
         <motion.section
           data-testid="adaptive-routine-card"
           aria-label="Daily routine suggestion"
@@ -1523,7 +1522,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[11px] font-extrabold text-[#5B4BE7] dark:text-[#A9A2FF]">
-                  Routine timing suggestion
+                  Daily hours tip
                 </div>
                 <h3 className="text-xs sm:text-sm font-extrabold text-[#1A1B2E] dark:text-white leading-snug mt-0.5">
                   {adaptiveRoutineSuggestion.headline}
@@ -1533,9 +1532,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 type="button"
                 aria-label="Dismiss routine suggestion"
                 onClick={() => handleDismissAdaptiveSuggestion(adaptiveRoutineSuggestion.id)}
-                className="w-7 h-7 rounded-xl text-[#767894] dark:text-[#9CA3C4] hover:text-[#1A1B2E] dark:hover:text-white hover:bg-[#F3F1FC] dark:hover:bg-[#23263B] flex items-center justify-center shrink-0 transition cursor-pointer"
+                className="w-10 h-10 -mr-1.5 -mt-1.5 rounded-xl text-[#767894] dark:text-[#9CA3C4] hover:text-[#1A1B2E] dark:hover:text-white hover:bg-[#F3F1FC] dark:hover:bg-[#23263B] flex items-center justify-center shrink-0 transition cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
             <p className="text-[11px] sm:text-xs text-[#52546E] dark:text-[#B9C0DA] leading-relaxed">
@@ -1552,7 +1551,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 }}
                 className="min-h-[34px] px-3.5 rounded-xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-[11px] font-extrabold transition cursor-pointer"
               >
-                Lock Routine
+                Save Daily Times
               </button>
               <button
                 type="button"
@@ -1602,7 +1601,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenHabits}
-                className="min-h-[30px] px-2.5 rounded-xl bg-white dark:bg-[#2A241A] border border-[#F0D69A] dark:border-[#4F3F20] text-[11px] font-extrabold text-[#9A5B0B] dark:text-[#FBC94A] hover:bg-[#FEF6E0] transition cursor-pointer shrink-0"
+                className="min-h-[36px] px-3 rounded-xl bg-white dark:bg-[#2A241A] border border-[#F0D69A] dark:border-[#4F3F20] text-[11px] font-extrabold text-[#9A5B0B] dark:text-[#FBC94A] hover:bg-[#FEF6E0] transition cursor-pointer shrink-0"
               >
                 Manage
               </button>
@@ -1706,40 +1705,71 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           data-testid="vertical-daily-timeline"
         >
           {/* Clean Timeline Header */}
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#F2F0FA]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#F2F0FA] dark:border-[#272A47]">
             <div className="flex items-center gap-2 min-w-0">
-              <h2 className="text-sm font-extrabold text-[#1A1B2E] truncate">
+              <h2 className="text-sm font-extrabold text-[#1A1B2E] dark:text-white truncate">
                 {selectedDateKey === todayKey
-                  ? "Today's timeline"
+                  ? "Today's plan"
                   : selectedDateKey === addDaysToDateKey(todayKey, 1)
-                    ? "Tomorrow's timeline"
+                    ? "Tomorrow's plan"
                     : selectedLabel}
               </h2>
               {selectedDateKey !== todayKey && (
                 <button
                   type="button"
                   onClick={() => setSelectedDateKey(todayKey)}
-                  className="text-[11px] font-extrabold text-[#5B4BE7] hover:underline whitespace-nowrap cursor-pointer"
+                  className="text-[11px] font-extrabold text-[#5B4BE7] dark:text-[#A9A0FF] hover:underline whitespace-nowrap cursor-pointer"
                 >
                   Today
                 </button>
               )}
             </div>
-            <span className="text-[11px] font-bold text-[#5B4BE7] tabular-nums whitespace-nowrap shrink-0">
-              {totalCount} {totalCount === 1 ? 'task' : 'tasks'}
-              {habitEntriesCount > 0 ? (
-                <span className="text-[#B86E14] font-bold">
-                  {' '}
-                  · {habitEntriesCount} {habitEntriesCount === 1 ? 'habit' : 'habits'}
-                </span>
-              ) : null}
-              {routineEntriesCount > 0 ? (
-                <span className="text-[#8587A3] font-semibold">
-                  {' '}
-                  · {routineEntriesCount} daily
-                </span>
-              ) : null}
-            </span>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {selectedDateKey === todayKey &&
+                hasRescuableBlocksToday &&
+                onApplyQuietRescue && (
+                  <button
+                    type="button"
+                    data-testid="timeline-running-behind-btn"
+                    aria-expanded={showQuietRescueCard}
+                    onClick={() => {
+                      triggerHaptic('tap');
+                      if (showQuietRescueCard) {
+                        setManualRescueOpen(false);
+                        setDismissedRescueSig(quietRescue.signature);
+                      } else {
+                        setDismissedRescueSig(null);
+                        setManualRescueOpen(true);
+                      }
+                    }}
+                    className={`min-h-[36px] px-3 rounded-xl text-[11.5px] font-extrabold inline-flex items-center gap-1.5 border transition cursor-pointer whitespace-nowrap ${
+                      showQuietRescueCard
+                        ? 'bg-[#5B4BE7] border-[#4B3BD6] text-white'
+                        : 'bg-[#F5F3FF] dark:bg-[#222544] hover:bg-[#ECE8FF] dark:hover:bg-[#2B2F56] border-[#DFD9FA] dark:border-[#363B6B] text-[#4B3BD6] dark:text-[#C5BEFF]'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                    <span>Running behind?</span>
+                  </button>
+                )}
+
+              <span className="text-[11px] font-bold text-[#5B4BE7] dark:text-[#B5ACFF] tabular-nums whitespace-nowrap">
+                {totalCount} {totalCount === 1 ? 'task' : 'tasks'}
+                {habitEntriesCount > 0 ? (
+                  <span className="text-[#B86E14] dark:text-[#FBC94A] font-bold">
+                    {' '}
+                    · {habitEntriesCount} {habitEntriesCount === 1 ? 'habit' : 'habits'}
+                  </span>
+                ) : null}
+                {routineEntriesCount > 0 ? (
+                  <span className="text-[#8587A3] dark:text-[#9CA0C4] font-semibold">
+                    {' '}
+                    · {routineEntriesCount} daily
+                  </span>
+                ) : null}
+              </span>
+            </div>
           </div>
 
           <div ref={timelineRailContainerRef} className="relative">
@@ -2299,7 +2329,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                         data-testid="timeline-task-done-btn"
                                         aria-label={`Mark ${entry.title} done`}
                                         onClick={handleMarkDone}
-                                        className="relative min-h-[34px] px-3 rounded-xl bg-[#3A28B8] hover:bg-[#2F1FA1] border border-white/35 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 shadow-xs"
+                                        className="relative min-h-[38px] px-3.5 rounded-xl bg-[#3A28B8] hover:bg-[#2F1FA1] border border-white/35 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 shadow-xs"
                                       >
                                         <AnimatePresence>
                                           {celebratedEntryId === entry.id && <CompletionSparkBurst />}
@@ -2538,185 +2568,58 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       )}
       </div>
 
-      {/* Desktop Right Workspace Rail (Unscheduled Inbox + Daily Rhythm & Capacity) */}
-      <aside
-        aria-label="Desktop workspace side panel"
-        data-testid="desktop-home-rail"
-        className="hidden xl:flex flex-col gap-4 sticky top-0 min-w-0"
-      >
-        {/* Unscheduled Inbox Quick-Plan Card */}
-        <section
-          aria-label="Unscheduled inbox"
-          className="rounded-[24px] bg-white border border-[#ECE9F8] p-4 shadow-2xs space-y-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-7 h-7 rounded-xl bg-[#F3F1FF] text-[#4332C8] flex items-center justify-center shrink-0">
-                <Inbox className="w-3.5 h-3.5" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-sm font-extrabold text-[#1A1B2E] leading-tight truncate">
-                  Inbox Queue
-                </h2>
-                <p className="text-[11px] font-semibold text-[#767894] tabular-nums">
-                  {unscheduledInbox.length}{' '}
-                  {unscheduledInbox.length === 1 ? 'task waiting' : 'tasks waiting'}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={!isOnline}
-              onClick={() => onOpenCapture(selectedDateKey)}
-              className="min-h-[30px] px-2.5 rounded-xl bg-[#F5F3FF] hover:bg-[#E7E2FF] disabled:opacity-50 text-[#4332C8] text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition cursor-pointer"
-            >
-              <Plus className="w-3 h-3" strokeWidth={2.7} />
-              <span>Add</span>
-            </button>
-          </div>
-
-          {unscheduledInbox.length === 0 ? (
-            <div className="rounded-2xl bg-[#FAF9FF] border border-[#F0EFFA] px-3.5 py-4 text-center">
-              <p className="text-xs font-bold text-[#1A1B2E]">Inbox is clear</p>
-              <p className="text-[11px] text-[#767894] mt-0.5">
-                Press <kbd className="px-1 py-0.5 rounded bg-white border border-[#E4E0F7] text-[10px] font-extrabold text-[#4332C8]">N</kbd> anytime to capture a task.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-[#F4F2FA]">
-              {unscheduledInbox.slice(0, 6).map((task) => {
-                const proj = projectMap.get(task.projectId);
-                return (
-                  <div key={task.id} className="py-2.5 first:pt-1 last:pb-0.5 flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onOpenTaskDetail(task.id)}
-                      className="flex-1 min-w-0 text-left cursor-pointer"
-                    >
-                      <div className="text-xs font-extrabold text-[#1A1B2E] truncate hover:text-[#4332C8] transition-colors">
-                        {task.title}
-                      </div>
-                      <div className="text-[11px] font-medium text-[#767894] tabular-nums truncate mt-0.5">
-                        {formatDurationHuman(task.estimateMinutes)}
-                        {proj && !proj.isInbox ? ` · ${proj.name}` : ''}
-                      </div>
-                    </button>
-                    {onPlanTaskToday && (
-                      <button
-                        type="button"
-                        disabled={!isOnline}
-                        onClick={() => onPlanTaskToday(task.id)}
-                        className="min-h-[30px] px-2.5 rounded-xl bg-[#ECE9FF] hover:bg-[#DFDAFF] disabled:opacity-50 text-[#4332C8] text-[11px] font-extrabold shrink-0 whitespace-nowrap transition cursor-pointer"
-                      >
-                        Plan
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* Daily Capacity & Rhythm Snapshot Card */}
-        <section
-          aria-label="Daily capacity and routines"
-          className="rounded-[24px] bg-white border border-[#ECE9F8] p-4 shadow-2xs space-y-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-extrabold text-[#1A1B2E]">Day Capacity</h2>
-            <span className="text-[11px] font-extrabold text-[#5B4BE7] tabular-nums">
-              {progressPct}% done
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-2xl bg-[#F6F4FF] border border-[#E7E3FA] p-2.5">
-              <div className="text-[10px] font-bold text-[#6A6C89]">Planned</div>
-              <div className="text-sm font-extrabold text-[#1A1B2E] tabular-nums mt-0.5">
-                {formatDurationHuman(capacity.plannedTaskMinutes)}
-              </div>
-            </div>
-            <div className="rounded-2xl bg-[#FFF8E6] border border-[#F3E2B5] p-2.5">
-              <div className="text-[10px] font-bold text-[#9E5B08]">Open Time</div>
-              <div className="text-sm font-extrabold text-[#1A1B2E] tabular-nums mt-0.5">
-                {formatDurationHuman(Math.max(0, capacity.remainingFreeMinutes))}
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-1 border-t border-[#F2F0FA] space-y-1.5">
-            {onOpenRoutines && (
-              <button
-                type="button"
-                onClick={onOpenRoutines}
-                className="w-full min-h-[38px] px-3 rounded-xl bg-[#FAF9FF] hover:bg-[#F2EEFF] border border-[#ECE9FA] flex items-center justify-between gap-2 text-left transition cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-2 text-xs font-extrabold text-[#1A1B2E] min-w-0">
-                  <Repeat className="w-3.5 h-3.5 text-[#5B4BE7] shrink-0" />
-                  <span className="truncate">Daily Rhythm</span>
-                </span>
-                <span className="text-[11px] font-bold text-[#6A6C89] tabular-nums shrink-0">
-                  {activeRoutineCount} active
-                </span>
-              </button>
-            )}
-
-            {onOpenHabits && (
-              <button
-                type="button"
-                onClick={onOpenHabits}
-                className="w-full min-h-[38px] px-3 rounded-xl bg-[#FAF9FF] hover:bg-[#F2EEFF] border border-[#ECE9FA] flex items-center justify-between gap-2 text-left transition cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-2 text-xs font-extrabold text-[#1A1B2E] min-w-0">
-                  <Flame className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
-                  <span className="truncate">Habits &amp; Streaks</span>
-                </span>
-                <span className="text-[11px] font-extrabold text-[#5B4BE7] shrink-0">
-                  Open
-                </span>
-              </button>
-            )}
-          </div>
-        </section>
-      </aside>
+      {/* Desktop Right Side Panel (Waiting List + Time Left Today) */}
+      <TodayDesktopSideRail
+        selectedDateKey={selectedDateKey}
+        unscheduledInbox={unscheduledInbox}
+        projectMap={projectMap}
+        capacity={capacity}
+        progressPct={progressPct}
+        activeRoutineCount={activeRoutineCount}
+        isOnline={isOnline}
+        onOpenCapture={onOpenCapture}
+        onOpenTaskDetail={onOpenTaskDetail}
+        onPlanTaskToday={onPlanTaskToday}
+        onOpenRoutines={onOpenRoutines}
+        onOpenHabits={onOpenHabits}
+      />
       </div>
 
       {/* Detail BottomSheet for Lifestyle Routines & Scheduled Events */}
       <BottomSheet
-        open={Boolean(inspectedEntry)}
+        open={Boolean(liveInspectedEntry)}
         onClose={() => setInspectedEntry(null)}
-        title={inspectedEntry?.title ?? ''}
+        title={liveInspectedEntry?.title ?? ''}
         subtitle={
-          inspectedEntry
-            ? inspectedEntry.itemType === 'routine'
-              ? `${formatTimeShort(inspectedEntry.startMs)} · ${inspectedEntry.subtitle || 'Daily'} · ${getRoutineFlavorLabel(
+          liveInspectedEntry
+            ? liveInspectedEntry.itemType === 'routine'
+              ? `${formatTimeShort(liveInspectedEntry.startMs)} · ${liveInspectedEntry.subtitle || 'Daily'} · ${getRoutineFlavorLabel(
                   getRoutineFlavor(
-                    inspectedEntry.title,
-                    inspectedEntry.routineCategory ?? inspectedEntry.eventCategory
+                    liveInspectedEntry.title,
+                    liveInspectedEntry.routineCategory ?? liveInspectedEntry.eventCategory
                   )
                 )}`
-              : `${formatTimeShort(inspectedEntry.startMs)} - ${formatTimeShort(
-                  inspectedEntry.endMs
-                )} · ${formatDurationHuman(inspectedEntry.durationMinutes)}`
+              : `${formatTimeShort(liveInspectedEntry.startMs)} - ${formatTimeShort(
+                  liveInspectedEntry.endMs
+                )} · ${formatDurationHuman(liveInspectedEntry.durationMinutes)}`
             : undefined
         }
       >
-        {inspectedEntry && (
+        {liveInspectedEntry && (
           <div className="space-y-4">
-            {inspectedEntry.itemType === 'routine' ? (
+            {liveInspectedEntry.itemType === 'routine' ? (
               <>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="min-w-0 rounded-2xl bg-[#FFFBF2] border border-[#F2E4C8] p-3">
-                    <div className="text-[11px] font-bold text-[#8E6A2C]">Category</div>
+                    <div className="text-[11px] font-bold text-[#8E6A2C]">Kind</div>
                     <div className="text-sm font-extrabold text-[#1A1B2E] mt-0.5 truncate">
-                      Daily Life Rhythm
+                      Daily Break
                     </div>
                   </div>
                   <div className="min-w-0 rounded-2xl bg-[#F3FAF6] border border-[#D4ECDF] p-3">
                     <div className="text-[11px] font-bold text-[#287250]">Focus Timer</div>
                     <div className="text-sm font-extrabold text-[#1E7A4F] mt-0.5 truncate">
-                      Off · Calm rhythm
+                      Off · Quiet
                     </div>
                   </div>
                 </div>
@@ -2728,7 +2631,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const target = inspectedEntry;
+                    const target = liveInspectedEntry;
                     setInspectedEntry(null);
                     if (target.routineKey) {
                       onCompleteRoutineSlot(target.routineKey);
@@ -2737,19 +2640,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     }
                   }}
                   className={`w-full min-h-[48px] rounded-2xl text-sm font-extrabold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
-                    inspectedEntry.isCompleted
+                    liveInspectedEntry.isCompleted
                       ? 'bg-[#F3F2FA] hover:bg-[#E7E4F8] text-[#3B3D56] border border-[#E2DFF5]'
                       : 'bg-[#1E7A4F] hover:bg-[#176440] text-white shadow-xs'
                   }`}
                 >
                   <Check className="w-4 h-4" strokeWidth={3} />
-                  <span>{inspectedEntry.isCompleted ? 'Unmark Enjoyed' : 'Mark Enjoyed'}</span>
+                  <span>{liveInspectedEntry.isCompleted ? 'Unmark Enjoyed' : 'Mark Enjoyed'}</span>
                 </button>
 
-                {inspectedEntry.kind === 'REPEAT' &&
+                {liveInspectedEntry.kind === 'REPEAT' &&
                   (() => {
                     const rawRoutine = routines.find(
-                      (r) => r.id === inspectedEntry.routineSlot?.id
+                      (r) => r.id === liveInspectedEntry.routineSlot?.id
                     );
                     if (rawRoutine && onUpdateRoutine) {
                       return (
@@ -2787,25 +2690,25 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   <div className="min-w-0 rounded-2xl bg-[#F6F4FF] border border-[#E6E2FA] p-3">
                     <div className="text-[11px] font-bold text-[#6A6C89]">Type</div>
                     <div className="text-sm font-extrabold text-[#1A1B2E] mt-0.5 truncate">
-                      {inspectedEntry.kind === 'REPEAT' ? 'Repeating Focus Task' : 'Scheduled Event'}
+                      {liveInspectedEntry.kind === 'REPEAT' ? 'Repeating Focus Task' : 'Scheduled Event'}
                     </div>
                   </div>
                   <div className="min-w-0 rounded-2xl bg-[#F6F4FF] border border-[#E6E2FA] p-3">
                     <div className="text-[11px] font-bold text-[#6A6C89]">Alarm</div>
                     <div className="text-sm font-extrabold text-[#4332C8] mt-0.5 inline-flex items-center gap-1 max-w-full">
                       <Bell className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{inspectedEntry.alarmEnabled ? 'On at start' : 'Muted'}</span>
+                      <span className="truncate">{liveInspectedEntry.alarmEnabled ? 'On at start' : 'Muted'}</span>
                     </div>
                   </div>
                 </div>
 
-                {!inspectedEntry.isCompleted && (
+                {!liveInspectedEntry.isCompleted && (
                   <div className="space-y-2.5">
                     <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
                         onClick={() => {
-                          const target = inspectedEntry;
+                          const target = liveInspectedEntry;
                           setInspectedEntry(null);
                           if (target.routineKey) {
                             onCompleteRoutineSlot(target.routineKey);
@@ -2822,7 +2725,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          const target = inspectedEntry;
+                          const target = liveInspectedEntry;
                           setInspectedEntry(null);
                           if (target.routineKey && onMarkMissedRoutine) {
                             onMarkMissedRoutine(target.routineKey, target.title);
@@ -2836,11 +2739,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       </button>
                     </div>
 
-                    {selectedDateKey === todayKey && canStartTimelineItem(inspectedEntry, nowMs) ? (
+                    {selectedDateKey === todayKey && canStartTimelineItem(liveInspectedEntry, nowMs) ? (
                       <button
                         type="button"
                         onClick={() => {
-                          const target = inspectedEntry;
+                          const target = liveInspectedEntry;
                           setInspectedEntry(null);
                           if (target.routineSlot) {
                             onStartRoutineSlot(target.routineSlot, selectedDateKey);
@@ -2868,21 +2771,21 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         className="w-full min-h-[44px] rounded-2xl bg-[#5B4BE7] hover:bg-[#4938D6] text-white text-sm font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
                       >
                         <Play className="w-4 h-4 fill-current" />
-                        <span>Open Focus View</span>
+                        <span>Open Focus Timer</span>
                       </button>
-                    ) : inspectedEntry.startMs > nowMs ? (
+                    ) : liveInspectedEntry.startMs > nowMs ? (
                       <div className="rounded-2xl bg-[#F4F1FF] border border-[#DFDAFF] px-3.5 py-2.5 text-center text-xs font-bold text-[#4332C8]">
-                        Starts automatically at {formatTimeShort(inspectedEntry.startMs)} ·{' '}
-                        {inspectedEntry.alarmEnabled ? 'Alarm armed' : 'Alarm muted'}
+                        Starts at {formatTimeShort(liveInspectedEntry.startMs)} ·{' '}
+                        {liveInspectedEntry.alarmEnabled ? 'Alarm on' : 'Alarm off'}
                       </div>
                     ) : null}
                   </div>
                 )}
 
-                {inspectedEntry.kind === 'REPEAT' &&
+                {liveInspectedEntry.kind === 'REPEAT' &&
                   (() => {
                     const rawRoutine = routines.find(
-                      (r) => r.id === inspectedEntry.routineSlot?.id
+                      (r) => r.id === liveInspectedEntry.routineSlot?.id
                     );
                     if (!rawRoutine || !onUpdateRoutine) return null;
                     return (
@@ -2902,18 +2805,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </>
             )}
 
-            {inspectedEntry.kind === 'EVENT' && onDeleteEvent && (
+            {liveInspectedEntry.kind === 'EVENT' && onDeleteEvent && (
               <button
                 type="button"
                 onClick={() => {
-                  const id = inspectedEntry.id;
+                  const id = liveInspectedEntry.id;
                   setInspectedEntry(null);
                   onDeleteEvent(id);
                 }}
                 className="w-full min-h-[42px] rounded-2xl bg-[#FDECEC] hover:bg-[#FADADA] text-[#B83232] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Remove from Timeline</span>
+                <span>Take off today&apos;s plan</span>
               </button>
             )}
           </div>

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useMemo, useState } from 'react';
 
 interface PhonePortalContextValue {
   overlayContainer: HTMLDivElement | null;
@@ -40,10 +40,13 @@ export const MobilePhoneFrame: React.FC<MobilePhoneFrameProps> = ({ children }) 
   const [overlayContainer, setOverlayContainer] = useState<HTMLDivElement | null>(null);
   const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(null);
 
+  const portalContextValue = useMemo<PhonePortalContextValue>(
+    () => ({ overlayContainer, scrollContainer, isDesktopMode: true }),
+    [overlayContainer, scrollContainer]
+  );
+
   return (
-    <PhonePortalContext.Provider
-      value={{ overlayContainer, scrollContainer, isDesktopMode: true }}
-    >
+    <PhonePortalContext.Provider value={portalContextValue}>
       <div className="h-dvh w-full bg-[#F7F6FF] relative overflow-hidden flex flex-col isolate">
         <div
           ref={setScrollContainer}
